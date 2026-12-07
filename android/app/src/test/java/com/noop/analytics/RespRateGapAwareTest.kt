@@ -2,8 +2,6 @@ package com.noop.analytics
 
 import com.noop.data.RrInterval
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import kotlin.math.PI
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -14,9 +12,9 @@ import org.junit.Test
  * `RespRateGapAwareTests`: the same vectors in the same order, because the two platforms must reach the
  * same rate from the same rows.
  *
- * `respRateFromRR` rebuilds beat times by cumulatively summing RR, which cannot represent a stretch where
+ * The estimator rebuilds beat times by cumulatively summing RR, which cannot represent a stretch where
  * no beats arrived: a 30-45 s dropout is stitched shut and the two sides become adjacent on the beat-time
- * axis, so the tachogram gets a discontinuity the peak-picker reads as a breath.
+ * axis, so the series gets a discontinuity that is not physiology.
  *
  * The signal is `ts`, and only `ts`: these beats were lost before storage, so they were never in the list
  * to be marked, and `cleanRRGapAware` — which takes a List<Double> and has no clock — cannot see them.
@@ -46,26 +44,27 @@ class RespRateGapAwareTest {
         return rows
     }
 
-    /** A contiguous night is untouched — the regression guard: change nothing when clock and beats agree. */
+    /** A contiguous series recovers the injected 15 breaths/min. */
     @Test fun contiguousNightStillProducesARate() {
-        // 330 beats at ~0.9 s is ~297 s, ONE ~5-min window. Sized deliberately: with two windows a splice
-        // in the first would leave the second to carry the median and the test would pass regardless.
-        val rate = SleepStager.respRateFromRR(series(330), 0L, 2_000_000L)
-        assertFalse("a clean series must still yield a rate", rate.isNaN())
-        assertTrue("expected a plausible breathing rate, got $rate", rate in 6.0..24.0)
+        assertEquals(15.0, respRateFromRR(series(330), 0L, 2_000_000L), 0.5)
     }
 
-    /** Same beat VALUES, a 40 s hole punched in the middle: the only difference is `ts`. */
-    @Test fun aSplicedWindowIsNotMeasured() {
+    /**
+     * CHANGED EXPECTATION: this used to require NaN, because the peak picker could only skip the whole
+     * 5-minute window holding a splice. The spectral estimator cuts the series at the hole and fits each
+     * side on its own, so the same input now yields the true rate - the hole is still never stitched.
+     */
+    @Test fun aSpliceCutsTheSeriesInsteadOfDiscardingTheWindow() {
         val clean = series(330)
         val spliced = series(330, gapAfter = 165)
         assertEquals("the fixture must differ only in ts", clean.map { it.rrMs }, spliced.map { it.rrMs })
-        assertTrue(SleepStager.respRateFromRR(spliced, 0L, 2_000_000L).isNaN())
+        assertEquals(15.0, respRateFromRR(spliced, 0L, 2_000_000L), 0.5)
     }
 
     /** One second of disagreement is `ts` quantisation, not a dropout. */
     @Test fun secondLevelJitterIsNotTreatedAsAGap() {
-        assertFalse(SleepStager.respRateFromRR(series(330, gapAfter = 165, gapS = 1), 0L, 2_000_000L).isNaN())
+        val rate = respRateFromRR(series(330, gapAfter = 165, gapS = 1), 0L, 2_000_000L)
+        assertEquals(15.0, rate, 0.5)
     }
 
     /** The row filter keeps exactly what `rangeFilter` keeps — the equivalence the fix relies on. */

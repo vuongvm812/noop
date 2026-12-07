@@ -337,38 +337,32 @@ final class IntelligenceEngine: ObservableObject {
     /// SAME span the floor came from, so the two numbers are directly comparable). Empty in-bed → nightMean
     /// is "nil". Counts/bpm only , no timestamps or PII. Pure so it's unit-tested directly and is the SAME
     /// line `analyzeRecent` ships. Byte-identical to the Android `rhrFloorMeanLogLine`.
-    /// #1331 diagnostic line: the night's computed respiratory rate (breaths/min) or "nil".
-    ///
-    /// When the rate is nil the line now carries WHY, because "nil" on its own sent an investigation
-    /// across two subsystems to find out. The RSA estimate needs per-beat-accurate R-R, so
-    /// `HRVAnalyzer.beatValuesAreTrustworthy` refuses a stream whose intervals are not beat-to-beat
-    /// measurements — and on a WHOOP 4.0 carrying the #1008/#1118 over-count that gate is what empties
-    /// the card, on nearly every night, silently. Printing the fraction beside the boundary turns
-    /// "Respiratory: No data" from a mystery into a reading.
-    ///
-    /// It distinguishes the two cases rather than asserting one: below the boundary the gate refused the
-    /// R-R; at or above it the gate passed and the cause is one of the estimator's other exits (too few
-    /// beats, too short a span, too coarse a grid), which this deliberately does not guess between.
-    /// Omitting `beatAccurate` restores the original one-field line exactly, so a night that never
-    /// reached the HRV block reads as it always did.
-    ///
-    /// Byte-identical to the Android `respRateLogLine`.
+    /// #1331 per-day respiratory line: the value plus what produced it - method, source (sleep|quiet),
+    /// accepted/analysed windows and median quality, and any ranges the banked-stream gate refused.
+    /// On a nil day the main night's beat-accuracy and R-R integrity are appended as measurements; the
+    /// line names no cause it did not observe. Byte-identical to the Android `respRateLogLine`.
     nonisolated static func respRateLogLine(day: String,
-                                            respRateBpm: Double?,
+                                            estimate: RespRateEstimator.Estimate?,
                                             beatAccurate: Double? = nil,
                                             rrIntegrity: String? = nil) -> String {
-        let base = "resp day=\(day) rpm=\(respRateBpm.map { String(format: "%.1f", $0) } ?? "nil")"
-        guard respRateBpm == nil, let beatAccurate else { return base }
-        // "NaN" explicitly rather than via %.2f: C-style %f renders a non-finite as "nan" while the
-        // JVM renders it "NaN", so leaving it to the formatter would make the twin lines differ on
-        // exactly the input the gate treats specially. One spelling, chosen here, on both platforms.
-        let acc = beatAccurate.isNaN ? "NaN" : String(format: "%.2f", beatAccurate)
-        let gate = String(format: "%.2f", HRVAnalyzer.beatAccuracyMinFraction)
-        let integrity = rrIntegrity ?? "unknown"
-        if beatAccurate < HRVAnalyzer.beatAccuracyMinFraction {
-            return "\(base) beatAccurate=\(acc)<\(gate) rrIntegrity=\(integrity) — RSA gate refused the R-R"
+        func fmt(_ v: Double?, _ digits: Int) -> String {
+            // Round half-up first: %f and the JVM break ties differently. Inputs are non-negative.
+            let scale: Double = digits == 1 ? 10 : 100
+            return v.map { String(format: "%.\(digits)f", ($0 * scale).rounded() / scale) } ?? "nil"
         }
-        return "\(base) beatAccurate=\(acc)>=\(gate) rrIntegrity=\(integrity) — gate passed, cause is elsewhere"
+        var line = "resp day=\(day) rpm=\(fmt(estimate?.rateBpm, 1))"
+        guard let estimate else { return line }
+        if estimate.source == .vendor { return "\(line) method=vendor source=sleep" }
+        let total = estimate.windowsAccepted + estimate.windowsRejected
+        line += " method=lomb-scargle source=\(estimate.source.rawValue)"
+            + " windows=\(estimate.windowsAccepted)/\(total) quality=\(fmt(estimate.quality, 2))"
+        if estimate.bankedRanges > 0 { line += " bankedRanges=\(estimate.bankedRanges)" }
+        if estimate.rateBpm == nil, let beatAccurate {
+            // "NaN" explicitly: C-style %f and the JVM spell a non-finite differently.
+            let acc = beatAccurate.isNaN ? "NaN" : fmt(beatAccurate, 2)
+            line += " nightBeatAccurate=\(acc) rrIntegrity=\(rrIntegrity ?? "unknown")"
+        }
+        return line
     }
 
     nonisolated static func rhrFloorMeanLogLine(day: String, floor: Int, inBedBpms: [Int]) -> String {
@@ -1962,7 +1956,7 @@ final class IntelligenceEngine: ObservableObject {
                 // #1331 respiratory diagnostic — a run of nil nights localises when it stopped. Same
                 // pure-compute-here / replay-on-main-actor path as rhrLine.
                 let respLine: String? = Self.respRateLogLine(day: res.daily.day,
-                                                            respRateBpm: res.daily.respRateBpm,
+                                                            estimate: res.respEstimate,
                                                             beatAccurate: respGateAcc,
                                                             rrIntegrity: respGateIntegrity)
                 // #103/queue-11a: SpO₂ candidate nightly mean. Only computed when the display toggle is

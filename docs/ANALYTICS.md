@@ -286,6 +286,34 @@ add to tonight's base sleep target?”, not “have all physiological and cognit
 effects of prior sleep restriction disappeared?”. Swift and Kotlin implement the
 same constants, recurrence, deadband, nap credit, and 14-usable-night bound.
 
+## `RespRateEstimator` — respiratory rate from R-R
+
+Source: `RespRateEstimator.swift` / `RespRateEstimator.kt`. WHOOP 5.0/MG sends no respiration channel, so the shown rate (`respRateBpm`, which feeds Charge, readiness and the illness inputs) is derived from respiratory sinus arrhythmia: breathing modulates beat-to-beat timing.
+
+**Source precedence:** a device-measured rate (Oura `0x6A breath`) > the estimate over the day's sleep sessions > only when the day has **no** session, the estimate over its quiet windows. A quiet window is a 5-minute tile from local midnight that is gravity-still (≥ 90 % of at least 30 samples, present in at least 4 of its 5 minutes), has a median HR within 10 bpm of the day's 5th-percentile HR, and touches no detected workout or off-wrist interval.
+
+**Method:**
+
+1. Beat times are the cumulative sum of R-R inside each contiguous burst; a burst is cut where the wall clock outruns the beats by more than 3 s. Shared whole-second record timestamps are therefore never used per beat. A burst whose beats add up to more than its timestamp span × 1.05 + 2 s is over-counted (duplicated intervals would drag the rate down) and is dropped; if such bursts hold more than 25 % of the beats, there is no value at all.
+2. Out-of-range and ectopic beats are left out of the fit but still advance time. A beat is ectopic when it departs from its 5-beat median by more than 4 × the median departure of the ±15 beats around it, with that limit held between 12 % and 30 %, so large breathing swings survive.
+3. Bursts are split into ~60 s chunks (≥ 25 s and ≥ 20 beats), linearly detrended, and fitted with a floating-mean **Lomb–Scargle** periodogram over 0.10–0.42 Hz. Lomb–Scargle fits uneven sample times directly, so nothing is interpolated across holes.
+4. Chunk spectra are combined by power inside each 5-minute window (≥ 45 beats, ≥ 50 s).
+5. A window is accepted only if its peak is not on a band edge, its false-alarm probability against white noise is ≤ 1e-5, the ±0.02 Hz lobe holds ≥ 30 % of band power (the *quality*), and the rate is in 8–25 bpm.
+6. **Slow-wave guard:** blood-pressure (Mayer) oscillations sit just under the breathing band and leak windows at 8–9 bpm. Windows below 10 bpm are kept only if they outnumber, more than 2 to 1, the windows whose qualifying peak is below 7.9 bpm.
+7. If fewer than 10 % of the analysed windows survive, there is no value. Otherwise the day's value is the quality-weighted median of the accepted windows.
+
+A range whose R-R is banked (fewer than half the beats time-accurate, #882/#883) is refused. Each day logs `resp day=… rpm=… method=… source=sleep|quiet windows=accepted/analysed quality=…`.
+
+**Validation and limits:** tests recover injected rates from 8.5 to 24 bpm across several heart rates and RSA amplitudes, including sparse bursts shaped like a 5.0/MG history log, and require no value for noise, random-walk, slow-wave, ectopic-pair and over-counted input. All of this is synthetic: it has **not** been validated against a chest band or capnography on real recordings.
+
+Known limits:
+
+- A narrow non-breathing oscillation centred at about 0.135 Hz or higher (8.1 bpm and up) cannot be told from slow breathing by beat timing, and is reported as a breathing rate.
+- Where a strong slow wave and weak breathing coexist, the result is usually no value; genuine breathing under 10 bpm is withheld too if sub-band peaks are common.
+- Light over-counting (below about 10 % extra beats) passes the checks and can read up to about 1 bpm low. A short duplicated stretch inside a long contiguous burst is also diluted below the check. A quiet daytime value is awake breathing and can differ from a sleeping rate.
+
+---
+
 ## `SleepStager` — sleep/wake detection + approximate 4-class staging (feeds **Rest**)
 
 Source: `SleepStager.swift`. Detects in-bed sessions from gravity/HR/RR/respiration and produces a 30-second hypnogram of `{wake, light, deep, rem}`. These stages and the AASM roll-up below are the raw material the **Rest** score composite consumes (see *The Rest score composite* immediately after this section).

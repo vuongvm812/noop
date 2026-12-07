@@ -1,76 +1,52 @@
 import XCTest
+import StrandAnalytics
 @testable import Strand
 
-/// Pins the resp diagnostic's nil-reason (#1331). Kotlin twin: `RespRateLogLineTest`.
+/// Pins the per-day resp diagnostic (#1331). Kotlin twin: `RespRateLogLineTest`.
 ///
-/// The line exists because "rpm=nil" alone cost a cross-subsystem investigation to explain: on a WHOOP
-/// 4.0 the RSA beat-accuracy gate empties the card on nearly every night, and nothing said so.
+/// CHANGED EXPECTATIONS: the line used to be `rpm=` alone for a value, and to infer a cause from the
+/// main night's beat-accuracy for a nil. The estimator now reports what it did itself (method, source,
+/// windows, quality, banked ranges), so the inferred "gate refused / cause is elsewhere" text is gone.
 final class RespRateLogLineTests: XCTestCase {
 
-    func testARealRateIsUnchangedAndCarriesNoReason() {
-        XCTAssertEqual(
-            IntelligenceEngine.respRateLogLine(day: "2026-08-11", respRateBpm: 16.0,
-                                               beatAccurate: 0.52, rrIntegrity: "crossSecondOverCount"),
-            "resp day=2026-08-11 rpm=16.0"
-        )
+    private func line(_ e: RespRateEstimator.Estimate?, beatAccurate: Double? = nil,
+                      rrIntegrity: String? = nil) -> String {
+        IntelligenceEngine.respRateLogLine(day: "2026-08-26", estimate: e, beatAccurate: beatAccurate,
+                                           rrIntegrity: rrIntegrity)
     }
 
-    func testNilBelowTheGateNamesTheGateThatRefusedIt() {
-        XCTAssertEqual(
-            IntelligenceEngine.respRateLogLine(day: "2026-08-26", respRateBpm: nil,
-                                               beatAccurate: 0.45, rrIntegrity: "crossSecondOverCount"),
-            "resp day=2026-08-26 rpm=nil beatAccurate=0.45<0.50 rrIntegrity=crossSecondOverCount"
-            + " — RSA gate refused the R-R"
-        )
+    func testARateCarriesMethodSourceWindowsAndQuality() {
+        let e = RespRateEstimator.Estimate(rateBpm: 14.26, source: .sleep, windowsAccepted: 40,
+                                           windowsRejected: 15, quality: 0.714)
+        XCTAssertEqual(line(e, beatAccurate: 0.9, rrIntegrity: "plausible"),
+                       "resp day=2026-08-26 rpm=14.3 method=lomb-scargle source=sleep windows=40/55 quality=0.71")
     }
 
-    func testNilAboveTheGateSaysTheCauseIsElsewhere() {
-        // The estimator has four other NaN exits (beats, span, grid, window). Naming the gate here would
-        // be wrong, so the line says only what it knows.
-        XCTAssertEqual(
-            IntelligenceEngine.respRateLogLine(day: "2026-08-26", respRateBpm: nil,
-                                               beatAccurate: 0.83, rrIntegrity: "plausible"),
-            "resp day=2026-08-26 rpm=nil beatAccurate=0.83>=0.50 rrIntegrity=plausible"
-            + " — gate passed, cause is elsewhere"
-        )
+    func testTiesRoundHalfUp() {
+        for (rate, shown) in [(14.25, "14.3"), (14.35, "14.4"), (12.45, "12.5")] {
+            let e = RespRateEstimator.Estimate(rateBpm: rate, source: .sleep, windowsAccepted: 1, quality: 0.125)
+            XCTAssertEqual(line(e),
+                           "resp day=2026-08-26 rpm=\(shown) method=lomb-scargle source=sleep windows=1/1 quality=0.13")
+        }
     }
 
-    func testANightWithNoHRVBlockReadsExactlyAsItAlwaysDid() {
-        XCTAssertEqual(
-            IntelligenceEngine.respRateLogLine(day: "2026-08-26", respRateBpm: nil),
-            "resp day=2026-08-26 rpm=nil"
-        )
+    func testAQuietNilCarriesTheMeasurements() {
+        let e = RespRateEstimator.Estimate(rateBpm: nil, source: .quiet, windowsRejected: 3, bankedRanges: 1)
+        XCTAssertEqual(line(e, beatAccurate: 0.45, rrIntegrity: "crossSecondOverCount"),
+                       "resp day=2026-08-26 rpm=nil method=lomb-scargle source=quiet windows=0/3 quality=nil"
+                       + " bankedRanges=1 nightBeatAccurate=0.45 rrIntegrity=crossSecondOverCount")
     }
 
-    func testTheBoundaryItselfPasses() {
-        // 0.50 is >= the gate, so it must NOT read as refused — an off-by-one here would blame the gate
-        // for a night it actually admitted.
-        XCTAssertEqual(
-            IntelligenceEngine.respRateLogLine(day: "2026-08-26", respRateBpm: nil,
-                                               beatAccurate: 0.50, rrIntegrity: "plausible"),
-            "resp day=2026-08-26 rpm=nil beatAccurate=0.50>=0.50 rrIntegrity=plausible"
-            + " — gate passed, cause is elsewhere"
-        )
+    func testNaNFractionAndUnknownIntegrity() {
+        let e = RespRateEstimator.Estimate(rateBpm: nil, source: .sleep)
+        XCTAssertEqual(line(e, beatAccurate: Double.nan),
+                       "resp day=2026-08-26 rpm=nil method=lomb-scargle source=sleep windows=0/0 quality=nil"
+                       + " nightBeatAccurate=NaN rrIntegrity=unknown")
     }
 
-    func testAnUnknownIntegrityIsLabelledRatherThanBlank() {
-        XCTAssertEqual(
-            IntelligenceEngine.respRateLogLine(day: "2026-08-26", respRateBpm: nil, beatAccurate: 0.45),
-            "resp day=2026-08-26 rpm=nil beatAccurate=0.45<0.50 rrIntegrity=unknown"
-            + " — RSA gate refused the R-R"
-        )
-    }
-
-    func testANaNFractionReadsAsPassedMirroringTheGatesOwnNaNConvention() {
-        // beatValuesAreTrustworthy is written as !(f < MIN) precisely so NaN lands on TRUE — "not
-        // measured" must not be silently refused. This line uses the same `<` for the same reason.
-        // Rewriting it as `f >= MIN` would read identically for every real number and flip NaN to
-        // "refused", diverging from the gate it reports on.
-        XCTAssertEqual(
-            IntelligenceEngine.respRateLogLine(day: "2026-08-26", respRateBpm: nil,
-                                               beatAccurate: Double.nan, rrIntegrity: "plausible"),
-            "resp day=2026-08-26 rpm=nil beatAccurate=NaN>=0.50 rrIntegrity=plausible"
-            + " — gate passed, cause is elsewhere"
-        )
+    func testVendorAndMissingEstimate() {
+        XCTAssertEqual(line(RespRateEstimator.Estimate(rateBpm: 17, source: .vendor)),
+                       "resp day=2026-08-26 rpm=17.0 method=vendor source=sleep")
+        XCTAssertEqual(line(nil), "resp day=2026-08-26 rpm=nil")
     }
 }

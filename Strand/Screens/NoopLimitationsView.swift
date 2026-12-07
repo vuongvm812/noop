@@ -58,14 +58,12 @@ struct NoopLimitationsView: View {
         LimitRow(feature: "HRV (rMSSD)", spokenFeature: "HRV", whoop4: .full, whoop5: .full),
         LimitRow(feature: "Sleep staging", spokenFeature: "Sleep staging", whoop4: .full, whoop5: .full),
         LimitRow(feature: "Recovery & strain", spokenFeature: "Recovery and strain", whoop4: .full, whoop5: .full),
-        // `.partial` on BOTH generations: the displayed respiratory rate is always
-        // `SleepStager.respRateFromRR` — an on-device RSA estimate off the R-R stream, which is what
-        // `.partial` means — computed with NO family branch (`AnalyticsEngine`'s `respRateDaily`). The
-        // 5.0/MG v18 wire carries no respiratory channel at all (`Whoop5HistoricalTests…` pins
-        // `resp_rate_raw` nil); the 4.0 v24 layout DOES carry `resp_rate_raw`, but it is a raw ADC stored
-        // unconverted (schema: "resp rate computed server-side", `HistoricalStreams` keeps it as a raw
-        // `RespSample`) and never becomes the shown value. Neither is "read live off the strap" (`.full`)
-        // — which is also why an over-counted-R-R 4.0 night (#1331) blanks it.
+        // `.partial` on BOTH generations: the rate is computed on-device from beat-to-beat timing
+        // (`RespRateEstimator`: a Lomb–Scargle spectrum of R-R over sleep, or over still, low-HR stretches
+        // on a day with no sleep session), with NO family branch. The 5.0/MG v18 wire carries no
+        // respiratory channel (`Whoop5HistoricalTests…` pins `resp_rate_raw` nil); the 4.0 v24
+        // `resp_rate_raw` is a raw ADC stored unconverted and never shown. Neither is read live off the
+        // strap (`.full`), and a night whose R-R is too sparse, too noisy or badly over-counted (#1331) stays blank.
         LimitRow(feature: "Respiratory rate", spokenFeature: "Respiratory rate", whoop4: .partial, whoop5: .partial),
         LimitRow(feature: "Stress (on-device)", spokenFeature: "Stress", whoop4: .full, whoop5: .full),
         LimitRow(feature: "Workout detection", spokenFeature: "Workout detection", whoop4: .full, whoop5: .full),

@@ -341,4 +341,6 @@ data class DayResult(
      * defaulted so every existing construction site is unchanged. Mirrors Swift `DayResult.mainNightBlocks`.
      */
     val mainNightBlocks: List<SleepStageTotals.NightBlock> = emptyList(),
+    /** How `daily.respRateBpm` was obtained (source, window counts, quality), for the `resp day=` line. */
+    val respEstimate: RespRateEstimator.Estimate? = null,
 )

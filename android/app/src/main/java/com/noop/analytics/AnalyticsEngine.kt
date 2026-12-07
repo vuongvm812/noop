@@ -291,7 +291,7 @@ object AnalyticsEngine {
      * The night's respiratory rate (breaths/min) from a strap's OWN per-window rate rows, or null when
      * the night has too little of it to summarise. Pure → unit-testable, and byte-twinned in Swift.
      *
-     * This is NOT the RSA estimate `SleepStager.respRateFromRR` computes: these rows are a measurement
+     * This is NOT the RSA estimate `RespRateEstimator` computes: these rows are a measurement
      * the device made and NOOP decoded (the Oura ring's 0x6A `breath`, stored in milli-bpm), so the
      * question is coverage, not method. The night's value is the MEDIAN of the rows that fall inside a
      * matched in-bed session — the same statistic the ledger this decode was validated with used, and
@@ -750,30 +750,6 @@ object AnalyticsEngine {
             )
         }
 
-        // Nightly APPROXIMATE respiratory rate (breaths/min) from the R-R stream via
-        // RSA. WHOOP5 v18 carries no raw resp ADC, so this is an on-device estimate,
-        // NOT a cloud/clinical respiration value. Per matched in-bed session, estimate
-        // over [start, end]; the night's value = median of finite per-session
-        // estimates; null only when no session yields a finite estimate.
-        //
-        // A DEVICE-MEASURED rate wins over that estimate when the night has one. [vendorResp] carries a
-        // strap's own respiratory-rate rows — today the Oura ring's 0x6A `breath`, one value per sleep
-        // window, computed by the ring's firmware rather than derived here (see [vendorRespRateBpm]).
-        // Preferring it is not a close call: on a ring night the RSA estimate is built from BANKED R-R,
-        // where shuffling or reversing the night returns the same 13.3333 bpm — it carries no breathing
-        // information at all. A WHOOP night passes no [vendorResp], so it keeps the RSA path verbatim.
-        val respRateDaily: Double? = run {
-            val vendor = vendorRespRateBpm(vendorResp, matched.map { it.start to it.end })
-            if (vendor != null) {
-                vendor
-            } else {
-                val perSession = matched
-                    .map { SleepStager.respRateFromRR(rr, it.start, it.end) }
-                    .filter { it.isFinite() }
-                if (perSession.isEmpty()) null else HrvAnalyzer.median(perSession)
-            }
-        }
-
         // sleepStart/sleepEnd available for callers wiring sleep_start/end columns.
         @Suppress("UNUSED_VARIABLE") val sleepStart = matched.minOfOrNull { it.start }
         @Suppress("UNUSED_VARIABLE") val sleepEnd = matched.maxOfOrNull { it.end }
@@ -923,6 +899,27 @@ object AnalyticsEngine {
             funnel = { detectionFunnel = it },
         )
 
+        // ── Respiratory rate ──────────────────────────────────────────────────
+        // Precedence: a DEVICE-MEASURED rate (the Oura ring's 0x6A `breath`, see [vendorRespRateBpm];
+        // its RSA would be built from banked R-R and carry no breathing information) > the R-R estimate
+        // over the matched sleep sessions > only when the day has NO session, the same estimate over the
+        // day's quiet windows ([RespRateEstimator.quietRanges]).
+        val sessionRanges = matched.map { it.start to it.end }
+        val vendorRpm = vendorRespRateBpm(vendorResp, sessionRanges)
+        val respEstimate = when {
+            vendorRpm != null -> RespRateEstimator.Estimate(vendorRpm, RespRateEstimator.Source.VENDOR)
+            sessionRanges.isNotEmpty() ->
+                RespRateEstimator.estimate(rr, sessionRanges, RespRateEstimator.Source.SLEEP)
+            else -> RespRateEstimator.estimate(
+                rr,
+                RespRateEstimator.quietRanges(
+                    dayStartUtc - tzOffsetSeconds, dayHr ?: hr, dayGravity ?: gravity,
+                    workouts.map { it.start to it.end }, wristOff,
+                ),
+                RespRateEstimator.Source.QUIET,
+            )
+        }
+
         // ── Steps (APPROXIMATE) ───────────────────────────────────────────────
         // step_motion_counter@57 is a CUMULATIVE u16 running counter (it climbs while you move, holds
         // flat when still, and wraps at 65536). The daily total is the SUM of WRAP-AWARE increments of
@@ -1004,7 +1001,7 @@ object AnalyticsEngine {
             exerciseCount = workouts.size,
             spo2Pct = null,
             skinTempDevC = null,
-            respRateBpm = respRateDaily,
+            respRateBpm = respEstimate.rateBpm,
             steps = stepsTotal,
             activeKcalEst = activeKcalEst,
             spo2Red = nightlySpo2Raw?.first,
@@ -1073,6 +1070,7 @@ object AnalyticsEngine {
             gravitySparse = gravitySparse,
             detectionFunnel = detectionFunnel,
             mainNightBlocks = mainGroup.map { SleepStageTotals.NightBlock(it.start, it.end) },
+            respEstimate = respEstimate,
         )
     }
 
