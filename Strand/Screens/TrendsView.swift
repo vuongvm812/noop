@@ -314,7 +314,7 @@ struct TrendsView: View {
                         // Week-in-review digest (#208) with prev/next week browsing (#710) — self-hides
                         // only when NO week in history has data. Past weeks render in the same format.
                         weeklyDigestNav
-                            .task(id: "\(weekAnchorDay)|\(repo.days.count)") {
+                            .task(id: "\(weekAnchorDay)|\(repo.days.count)|\(String(describing: repo.lastManualRecomputeAt))") {
                                 digestWatch = await WeeklyDigestLoader.load(repo: repo, anchorDay: weekAnchorDay)
                                 digestSnapshotValues = await WeeklyDigestLoader.snapshotValues(repo: repo, anchorDay: weekAnchorDay)
                             }

@@ -72,12 +72,23 @@ extension AppModel {
             return .strapNotReady
         }
         guard model.live.historyReady else {
+            // Only a WHOOP can consume a parked request. For another device, sync it and claim a start only
+            // when its watch reports sync work.
+            guard model.todayRefreshSource == .whoop else {
+                model.syncActiveDevice()
+                if model.garminSource?.hasSyncWork == true { return .started }
+                SyncLiveActivityController.shared.shortcutDidNotStart()
+                return .notStarted
+            }
             model.ble.armPendingManualSync()
+            // Waits for the parked offload before it recomputes (`hasPendingManualSync`).
+            model.syncActiveDevice()
             holdProcessAliveForPendingSync()
             return .willSyncWhenConnected
         }
-        if model.live.backfilling { return .alreadyRunning }
-        model.ble.syncNow()
+        let alreadyRunning = model.live.backfilling
+        model.syncActiveDevice()
+        if alreadyRunning { return .alreadyRunning }
         if model.live.backfilling { return .started }
         SyncLiveActivityController.shared.shortcutDidNotStart()
         return .notStarted

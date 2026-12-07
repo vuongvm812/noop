@@ -55,6 +55,11 @@ enum TodayRefreshControl {
         return source == .none ? .hidden : .unavailable
     }
 
+    /// A manual sync outlasts the device's own link: it ends when the recompute behind it is published.
+    static func duringManualSync(_ state: TodayRefreshState, pending: Bool) -> TodayRefreshState {
+        pending && state != .hidden ? .syncing : state
+    }
+
     /// WHOOP: the pull-to-sync gate (`LiquidTodayView.handlePull`, `HealthView.canSync`), so the button
     /// is offered exactly when `syncNow()` would run. Kotlin reads `todayPullToSyncEnabled`.
     static func whoop(connected: Bool, bonded: Bool, backfilling: Bool,

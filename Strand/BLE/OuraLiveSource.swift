@@ -137,6 +137,18 @@ public final class OuraLiveSource: NSObject, ObservableObject {
     /// ensuing `didDisconnectPeripheral` reconnects immediately instead of on the involuntary-drop backoff.
     private var pendingUserReconnectID: UUID?
 
+    /// Set by `reconnect()` until the session is back, or the attempt is given up on. A deadline rather
+    /// than a flag: a connect to a ring that is away never answers.
+    private var userReconnectDeadline: Date?
+    private static let userReconnectSeconds: TimeInterval = 60
+
+    /// A user reconnect is still on its way, a history drain is running, or the next chained pass is due.
+    var hasSyncWork: Bool {
+        userReconnectDeadline.map { Date() < $0 } == true
+            || driver?.phase == .fetchingHistory
+            || chainedDrainTimer?.isValid == true
+    }
+
     // MARK: - BLE UUIDs (from the platform-pure OuraGatt facts)
 
     /// The Oura base service (gen3/4/5). `OuraGatt` keeps the raw strings so the package stays
@@ -636,6 +648,8 @@ public final class OuraLiveSource: NSObject, ObservableObject {
     private func scheduleReconnect() {
         guard !intentionalDisconnect, let id = reconnectID else { return }
         failedReconnectAttempts += 1
+        // The quick retries are spent: the user's reconnect has failed, whatever the standing connect does.
+        if failedReconnectAttempts >= Self.standingConnectAfterAttempts { userReconnectDeadline = nil }
 
         switch Self.reconnectStep(attempt: failedReconnectAttempts,
                                   secondsSinceStandingConnect: standingConnectAt.map {
@@ -1668,6 +1682,7 @@ public final class OuraLiveSource: NSObject, ObservableObject {
         needsPairing = nil
         intentionalDisconnect = false
         failedReconnectAttempts = 0
+        userReconnectDeadline = Date().addingTimeInterval(Self.userReconnectSeconds)
         if let p = peripheral, p.state == .connected {
             log("Oura: reconnect requested - dropping the current link and connecting again")
             pendingUserReconnectID = reconnectID ?? p.identifier
@@ -1676,6 +1691,7 @@ public final class OuraLiveSource: NSObject, ObservableObject {
         }
         guard let id = reconnectID ?? peripheral?.identifier else {
             log("Oura: reconnect requested - no known ring, scanning")
+            userReconnectDeadline = nil   // a discovery scan never connects by itself
             scan()
             return
         }
@@ -1693,6 +1709,7 @@ public final class OuraLiveSource: NSObject, ObservableObject {
         intentionalDisconnect = true
         reconnectID = nil
         pendingUserReconnectID = nil
+        userReconnectDeadline = nil
         failedReconnectAttempts = 0
         standingConnectAt = nil   // cancelPeripheralConnection below also cancels any standing connect
         linkPhase = .disconnected
@@ -1917,6 +1934,7 @@ public final class OuraLiveSource: NSObject, ObservableObject {
                 // ONCE per session, before the first fetch; the ack-fetch loop never re-sends it.
                 write([OuraCommands.syncTime(unixSeconds: Int(Date().timeIntervalSince1970))])
                 fetchHistoryIfIdle()   // pull last night's banked temp/SpO2/HRV/sleep-phase right away
+                userReconnectDeadline = nil   // re-established; the drain now reports itself
                 write([OuraCommands.getBattery()])   // ask once HR streams; the 0x0D reply routes to onBattery
                 // Read-only diagnostic: ask the ring its SpO2 / real-steps feature status once, so a capture
                 // sees the ring's own gate state. NOT reliably "off" for an offline ring — on-device
@@ -2832,6 +2850,7 @@ public final class OuraLiveSource: NSObject, ObservableObject {
         let recovery = " The ring isn't bricked: re-pair it in the Oura app to recover it."
         let msg = detail + " Live data isn't available - export from the Oura app and import the file instead." + recovery
         needsPairing = msg
+        userReconnectDeadline = nil
         log("Oura: \(msg)")
         stopReengageTimer()
         stopHistoryFetchTimer()

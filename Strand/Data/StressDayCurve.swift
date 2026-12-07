@@ -166,7 +166,7 @@ enum StressDayCurve {
                                        to: calendar.startOfDay(for: date)).day ?? 0
     }
 
-    /// Drops both memo slots so a test starts from a known state.
+    /// Drops both memo slots, so the next ask rescores the day (a manual sync, or a test).
     @MainActor
-    static func resetForTest() { memos.removeAll() }
+    static func invalidate() { memos.removeAll() }
 }

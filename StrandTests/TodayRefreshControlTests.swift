@@ -76,4 +76,11 @@ final class TodayRefreshControlTests: XCTestCase {
         let link = TodayRefreshControl.oura(connecting: true, authenticated: false)
         XCTAssertEqual(TodayRefreshControl.resolve(source: .oura, link: link, rescanOffered: false), .syncing)
     }
+
+    func testAManualSyncKeepsTheControlSpinningUntilItsRecompute() {
+        XCTAssertEqual(TodayRefreshControl.duringManualSync(.ready, pending: true), .syncing)
+        XCTAssertEqual(TodayRefreshControl.duringManualSync(.unavailable, pending: true), .syncing)
+        XCTAssertEqual(TodayRefreshControl.duringManualSync(.hidden, pending: true), .hidden)
+        XCTAssertEqual(TodayRefreshControl.duringManualSync(.ready, pending: false), .ready)
+    }
 }

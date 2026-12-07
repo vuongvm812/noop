@@ -23,7 +23,7 @@ struct LiquidTodayView: View {
     @EnvironmentObject var repo: Repository
     @EnvironmentObject var router: NavRouter
     @EnvironmentObject var profile: ProfileStore
-    // For the pull-to-sync gesture (#334): a pull kicks a manual strap history offload via ble.syncNow().
+    // For the pull-to-sync gesture (#334): `ble.state.historyReady` arms a WHOOP pull.
     // Observe BLEManager, NOT AppModel — AppModel @Publishes `bpm` on the ~1 Hz HR tick, so observing it
     // would re-render all of Today every second (the exact churn the LiveState leaves isolate). BLEManager
     // only publishes connect/discovery state, never HR. Injected at the app roots beside .environmentObject(model).
@@ -578,7 +578,12 @@ struct LiquidTodayView: View {
         // rest of the gesture, since that branch is the only thing that clears it — a worse failure than
         // the silent one being fixed. Not arming also withholds the haptic, which is the honest signal
         // that the gesture is unavailable rather than unresponsive.
-        if pullY >= pullThreshold, !refreshArmed, ble.state.historyReady {
+        //
+        // `historyReady` is a WHOOP fact. Another active device (Garmin, Oura) arms without it, since
+        // `syncActiveDevice()` gates each on its own link.
+        let source = AppModel.shared?.todayRefreshSource ?? .none
+        if pullY >= pullThreshold, !refreshArmed,
+           ble.state.historyReady || (source != .whoop && source != .none) {
             refreshArmed = true
             pullHaptic &+= 1
         }
@@ -586,12 +591,11 @@ struct LiquidTodayView: View {
             refreshArmed = false
             refreshing = true
             Task {
-                // #334 (iOS twin of Android #426): a pull requests a fresh strap history offload, not just
-                // a UI reload. syncNow() is internally gated (connected + bonded + not-already-backfilling),
-                // so a pull while disconnected or mid-offload safely no-ops. The sync status chip owns the
-                // ongoing offload progress; the pull spinner stays short (the reload below).
-                ble.syncNow()
-                await repo.refresh()
+                // #334 (iOS twin of Android #426): a pull is a full manual sync, and the vessel stays up
+                // until the recompute behind it is published. `AppModel.shared` rather than an observed
+                // object, which would re-render Today on every heartbeat.
+                AppModel.shared?.syncActiveDevice()
+                await AppModel.shared?.awaitManualSync()
                 await load()
                 try? await Task.sleep(nanoseconds: 350_000_000)   // let the fill read as "done"
                 withAnimation(.easeOut(duration: 0.25)) { refreshing = false }
@@ -696,7 +700,7 @@ struct LiquidTodayView: View {
                 // wordmark stays centred and nothing moves when the control comes and goes.
                 .overlay(alignment: .leading) {
                     LiquidRefreshButton {
-                        // The reload pull-to-refresh runs after its sync request.
+                        // The reload that follows the sync's recompute, as for pull-to-refresh.
                         await repo.refresh()
                         await load()
                     }
@@ -2463,16 +2467,10 @@ private struct HeroScoreCell: View {
 /// The liquid pull-to-refresh vessel + a "Syncing…" label. A pure gesture affordance: it answers "did my
 /// pull do anything", and nothing else.
 ///
-/// It used to ALSO hold itself up for the whole of `live.backfilling`, because `ble.syncNow()` kicks off a
-/// BLE history offload that far outlives the local `refreshing` flag (which flips false ~350ms after the
-/// pull releases), and at the time the only other feedback was the easy-to-miss header `SyncStatusChip`.
-/// `LiquidBatteryButton` is now that feedback — an ambient, always-on-screen signal that carries a live
-/// chunk count — so the long tail belongs there and the vessel hands off to it instead of shadowing it.
-/// Two surfaces reporting one signal is what this replaces: a 64pt banner AND a morphing header, both
-/// running their own 60Hz clock (`LiquidVessel` has one too) for the same multi-hour offload.
+/// It stays up for as long as `refreshing`, which holds until the manual sync's recompute is published.
+/// `LiquidBatteryButton` carries the offload's live chunk count; the vessel shows no progress of its own.
 ///
-/// No longer reads LiveState at all, so it is no longer an isolated leaf — there is nothing left to
-/// isolate it from.
+/// Reads no LiveState, so it is not an isolated leaf.
 private struct LiquidRefreshIndicator: View {
     let pullY: CGFloat
     let pullThreshold: CGFloat
@@ -2600,7 +2598,9 @@ private struct LiquidRefreshButton: View {
             link = TodayRefreshLink(linkUp: false, canSync: false, syncing: false)
         }
         // No Rescan disc beside the wordmark on Apple, so an away device reads as a greyed Refresh.
-        return TodayRefreshControl.resolve(source: source, link: link, rescanOffered: false)
+        return TodayRefreshControl.duringManualSync(
+            TodayRefreshControl.resolve(source: source, link: link, rescanOffered: false),
+            pending: model.manualSyncPending)
     }
 
     var body: some View {
@@ -2608,7 +2608,10 @@ private struct LiquidRefreshButton: View {
         if state != .hidden {
             Button {
                 model.syncActiveDevice()
-                Task { await reload() }
+                Task {
+                    await model.awaitManualSync()
+                    await reload()
+                }
             } label: {
                 icon(spinning: state == .syncing && !reduceMotion)
                     .font(.system(size: 14, weight: .bold))

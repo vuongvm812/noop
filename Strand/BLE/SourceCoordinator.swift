@@ -270,6 +270,7 @@ final class SourceCoordinator: ObservableObject {
         }
 
         guard activeStrapId != id else { return }   // already streaming this strap → no churn
+        if oneOffGarminId == id { endInactiveGarminSync() }   // never two links to one watch
 
         // Leaving WHOOP for the first non-WHOOP source: pause WHOOP's BLE via its existing teardown.
         if !onStrap { stopWhoop() }
@@ -337,6 +338,16 @@ final class SourceCoordinator: ObservableObject {
     /// Centre domain is active; state changes, refusals and failures are always logged. The Test Centre's
     /// "Garmin realtime capture" toggle opens the undecoded channels 8 / 10 / 13 for raw capture.
     private func makeGarminSource(id: String) -> any LiveHRSource {
+        let source = buildGarminSource(id: id, oneOff: false)
+        // Whoever is already watching (the Live screen open while the user switches to the watch).
+        source.updateLiveDemand { [garminLiveDemand] in $0 = garminLiveDemand }
+        garminSource = source
+        return source
+    }
+
+    /// `oneOff` is the history-only session a manual sync opens on a watch that is not the active device:
+    /// it must not feed `LiveState` (that is the active device's) or take over the restore identity.
+    private func buildGarminSource(id: String, oneOff: Bool) -> GarminSource {
         let pairedKey = "noop.garmin.pairingEventsSent.\(id)"
         // Live channels feed the SAME LiveState + store funnels as every other source (GarminLiveFeed).
         let feed = GarminLiveFeed(
@@ -352,11 +363,11 @@ final class SourceCoordinator: ObservableObject {
             markPaired: { UserDefaults.standard.set(true, forKey: pairedKey) },
             log: straplog,
             detail: { TestCentre.active(.connection) || TestCentre.active(.sources) },
-            onBattery: { [live] pct in live.setBattery(Double(pct)) },
+            onBattery: { [live] pct in if !oneOff { live.setBattery(Double(pct)) } },
             onWatch: { [registry] info in
                 if !info.bluetoothName.isEmpty { registry.setModel(id, model: info.bluetoothName) }
             },
-            onLive: { feed.handle($0) },
+            onLive: { if !oneOff { feed.handle($0) } },
             nameMatches: { ExperimentalBrand.recognise(name: $0) == .garmin },
             // History sync: the local ledger says what is already stored; each downloaded file is decoded
             // and stored under this watch's id (GarminHistoryIngest). Nothing on the watch is changed.
@@ -378,12 +389,67 @@ final class SourceCoordinator: ObservableObject {
             },
             onSyncFinished: { [weak self] summary in
                 if summary.downloaded > 0 { self?.onGarminHistoryStored?() }
+                if oneOff { self?.endInactiveGarminSync() }
             },
-            undecodedCapture: { UserDefaults.standard.bool(forKey: AppModel.garminRealtimeCaptureKey) })
-        // Whoever is already watching (the Live screen open while the user switches to the watch).
-        source.updateLiveDemand { [garminLiveDemand] in $0 = garminLiveDemand }
-        garminSource = source
+            undecodedCapture: { !oneOff && UserDefaults.standard.bool(forKey: AppModel.garminRealtimeCaptureKey) },
+            restoresState: !oneOff,
+            oneOffSync: oneOff)
         return source
+    }
+
+    // MARK: - One-off sync of an inactive Garmin watch
+
+    private var oneOffGarmin: GarminSource?
+    private var oneOffGarminId: String?
+    private var oneOffGarminTask: Task<Void, Never>?
+    /// A watch that has not answered by then is away.
+    private static let oneOffGarminConnectSeconds: TimeInterval = 30
+
+    var isSyncingInactiveGarmin: Bool { oneOffGarmin != nil }
+
+    /// The most recently seen paired Garmin watch that is not the active device.
+    var inactiveGarminWatch: PairedDevice? {
+        registry.devices
+            .filter { $0.sourceKind == .garmin && $0.status != .archived && $0.id != registry.activeDeviceId
+                && $0.peripheralId.flatMap(UUID.init(uuidString:)) != nil }
+            .max { $0.lastSeenAt < $1.lastSeenAt }
+    }
+
+    /// Connect to the inactive watch, sync its history, and drop the link again. False when there is no
+    /// such watch or one is already being synced.
+    func syncInactiveGarminWatch() -> Bool {
+        guard oneOffGarmin == nil, let watch = inactiveGarminWatch,
+              let uuid = watch.peripheralId.flatMap(UUID.init(uuidString:)) else { return false }
+        let source = buildGarminSource(id: watch.id, oneOff: true)
+        oneOffGarmin = source
+        oneOffGarminId = watch.id
+        source.connect(uuid)
+        oneOffGarminTask = Task { @MainActor [weak self] in
+            let start = Date()
+            var reachedReady = false
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard !Task.isCancelled, let self, let source = self.oneOffGarmin else { return }
+                let elapsed = Date().timeIntervalSince(start)
+                // The one-off source starts its manual sync itself on ready; `onSyncFinished` ends it.
+                if source.linkPhase == .ready { reachedReady = true }
+                if elapsed >= ManualSync.timeoutSeconds
+                    || (!reachedReady && elapsed >= Self.oneOffGarminConnectSeconds) {
+                    self.straplog("Garmin: one-off sync of the inactive watch gave up after \(Int(elapsed)) s")
+                    self.endInactiveGarminSync()
+                    return
+                }
+            }
+        }
+        return true
+    }
+
+    private func endInactiveGarminSync() {
+        oneOffGarminTask?.cancel()
+        oneOffGarminTask = nil
+        oneOffGarmin?.stop()
+        oneOffGarmin = nil
+        oneOffGarminId = nil
     }
 
     /// Who is watching live data (`GarminRadioPolicy` inputs). Kept here so a Garmin source built later,
