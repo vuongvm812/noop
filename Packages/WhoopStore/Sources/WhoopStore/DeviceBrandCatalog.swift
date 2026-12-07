@@ -97,12 +97,12 @@ public enum DeviceBrandCatalog {
 
     /// The watch brand row (a `.garmin` or `.huawei` kind, as Kotlin `DeviceBrandCatalog.WATCH_SOURCE_KINDS`)
     /// whose "<idPrefix>-" a stored source id carries, or nil. The brand's own export
-    /// import ("<idPrefix>-import") never matches; a "-noop" computed sibling does (see
-    /// `watchSpec(forDeviceId:)`). Twin of Kotlin `DeviceBrandCatalog.watchSpecForSource`.
+    /// import ("<idPrefix>-import") and the Garmin Connect cloud namespace ("garmin-cloud") never match; a
+    /// "-noop" computed sibling does (see `watchSpec(forDeviceId:)`). Twin of Kotlin `DeviceBrandCatalog.watchSpecForSource`.
     public static func watchSpec(forSource sourceId: String) -> DeviceBrandSpec? {
         guard let spec = all.first(where: { [.garmin, .huawei].contains($0.sourceKind) && sourceId.hasPrefix($0.idPrefix + "-") })
         else { return nil }
-        return sourceId == spec.idPrefix + "-import" ? nil : spec
+        return sourceId == spec.idPrefix + "-import" || sourceId == "garmin-cloud" ? nil : spec
     }
 
     /// The watch brand row for a paired watch's registry id, or nil for any other id, a brand export

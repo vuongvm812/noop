@@ -70,6 +70,10 @@ packages:
   # state machine. Zero CoreBluetooth; the app target imports it for the experimental GarminSource.
   GarminProtocol:
     path: Packages/GarminProtocol
+  # Opt-in, read-only Garmin Connect cloud client (fork-specific; see docs/SCOPE.md). No UI frameworks and
+  # every request goes through an injected transport; the app target supplies URLSession and the Keychain.
+  GarminCloud:
+    path: Packages/GarminCloud
   # Compresses the full-database `.noopbak` backup (single-entry deflate ZIP) in DataBackup.swift.
   # Already resolved transitively via StrandImport; linked directly so the app target can
   # `import ZIPFoundation`. Same exact version as StrandImport's, so SPM resolves one copy.
@@ -163,6 +167,7 @@ targets:
       - package: OuraProtocol
       - package: PolarProtocol
       - package: GarminProtocol
+      - package: GarminCloud
   StrandTests:
     type: bundle.unit-test
     platform: macOS
@@ -194,6 +199,7 @@ targets:
       - package: WhoopStore
       - package: OuraProtocol
       - package: GarminProtocol
+      - package: GarminCloud
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
@@ -372,6 +378,7 @@ targets:
       - package: ZIPFoundation
       - package: PolarProtocol
       - package: GarminProtocol
+      - package: GarminCloud
       - target: NOOPiOSWidgets
       # Embed the watchOS app so the iPhone app carries it (NOOP.app/Watch/NOOPWatch.app). A watch app
       # installs by riding inside its iOS companion; without this it would never reach a paired watch.

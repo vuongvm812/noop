@@ -91,12 +91,13 @@ object DeviceBrandCatalog {
     val WATCH_SOURCE_KINDS: Set<SourceKind> = setOf(SourceKind.garmin, SourceKind.huawei)
 
     /** The watch brand row whose "<idPrefix>-" a stored source id carries, or null. The brand's own export
-     *  import ("<idPrefix>-import") is a different source and never matches. A "-noop" computed sibling
+     *  import ("<idPrefix>-import") and the iOS Garmin Connect cloud namespace ("garmin-cloud", reachable
+     *  here only through a restored backup) are different sources and never match. A "-noop" computed sibling
      *  does match here; [watchSpecForDeviceId] is the stricter device check. */
     fun watchSpecForSource(sourceId: String): DeviceBrandSpec? {
         val spec = all.firstOrNull { it.sourceKind in WATCH_SOURCE_KINDS && sourceId.startsWith(it.idPrefix + "-") }
             ?: return null
-        return spec.takeIf { sourceId != it.idPrefix + "-import" }
+        return spec.takeIf { sourceId != it.idPrefix + "-import" && sourceId != "garmin-cloud" }
     }
 
     /** The watch brand row for a paired watch's registry id ("garmin-<suffix>", "huawei-<suffix>"), or null

@@ -57,6 +57,7 @@ these are features, not a count of individual requests or destinations.
 | Oura history import / opt-in macOS, iOS build (§1.1b) | Compiled out by default; user starts authorization/import | OAuth credentials, authorization/refresh tokens and history query parameters; no existing NOOP health data | `cloud.ouraring.com`, `api.ouraring.com` |
 | Update check / macOS, iOS, Android (§1.1c) | Automatic check **on by default**, at most daily after onboarding/Terms; manual check on tap | Public release `GET`; no health data or app-added user/account identifier | `api.github.com` |
 | Self-hosted push / Android (§1.1d) | Experimental, **off by default**; configured export after offload/launch or on tap; explicit connection test | Bearer authentication; capability `GET`; versioned health batches with local installation/device IDs on export | User-owned HTTP(S) endpoint |
+| Garmin Connect sync / this fork, macOS, iOS (§1.1e) | **Off until you sign in**; then on each Sync | Email and password at sign-in only; session tokens; date-range queries; no NOOP health data | `sso.garmin.com`, `diauth.garmin.com`, `connectapi.garmin.com`, `thegarth.s3.amazonaws.com` (fallback sign-in only) |
 
 **Platform services are a separate boundary.** Apple's workout route view uses `MKMapView`
 (`Strand/Screens/WorkoutDetailView.swift`), which can load map data for the displayed region.
@@ -213,6 +214,13 @@ not a NOOP cloud, account, restore path, or two-way sync:
 
 The repository ships the Android client and protocol document, not a server. The feature remains
 Experimental and default-off under the boundary in [`SCOPE.md`](SCOPE.md).
+
+### 1.1e Garmin Connect sync (this fork, opt-in, read-only)
+
+Signing in under Data Sources lets each Sync copy your Garmin Connect workouts and VO₂ max into the local
+database. The password is sent to Garmin once and never stored; the session tokens are kept in the Keychain
+(`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`) and deleted by Sign out. NOOP never writes to Garmin.
+The interface is unofficial and may stop working. Boundary: [SCOPE.md](SCOPE.md).
 
 ### 1.2 The macOS sandbox (and what it means for the AI Coach and the Oura import)
 

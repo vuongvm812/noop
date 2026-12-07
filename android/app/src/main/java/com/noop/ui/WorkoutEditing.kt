@@ -37,6 +37,9 @@ object WorkoutEditing {
             // Garmin; Gadgetbridge import is Android-only).
             s == com.noop.ingest.GarminExportFit.DEVICE_ID -> WorkoutSource.GARMIN
             s == com.noop.ingest.GadgetbridgeImporter.DEVICE_ID -> WorkoutSource.HUAWEI
+            // Garmin Connect cloud rows (written on iOS/macOS, here via a restored backup): imported Garmin
+            // rows, not a watch's. They carry no trace, so HR reads fall to the worn strap.
+            s == "garmin-cloud" -> WorkoutSource.GARMIN
             // A watch's history sync (#50): the watch's registry id "garmin-<uuid>" / "huawei-<uuid>". Before
             // the "whoop" catch, as on Swift.
             com.noop.analytics.GarminWorkoutEffort.isWatchSource(s) ->

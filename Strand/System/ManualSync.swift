@@ -13,10 +13,13 @@ enum ManualSync {
         case inactiveGarminWatch
         /// The Apple Health import the app otherwise runs on foreground entry.
         case appleHealthImport
+        /// The signed-in Garmin Connect pull.
+        case garminCloud
     }
 
     static func jobs(source: TodayRefreshSource, hasInactiveGarminWatch: Bool,
-                     canImportAppleHealth: Bool) -> [Job] {
+                     canImportAppleHealth: Bool,
+                     canPullGarminCloud: Bool = false) -> [Job] {
         var jobs: [Job] = []
         switch source {
         case .whoop, .garmin, .oura: jobs.append(.device(source))
@@ -24,6 +27,7 @@ enum ManualSync {
         }
         if hasInactiveGarminWatch { jobs.append(.inactiveGarminWatch) }
         if canImportAppleHealth { jobs.append(.appleHealthImport) }
+        if canPullGarminCloud { jobs.append(.garminCloud) }
         return jobs
     }
 
@@ -81,6 +85,7 @@ enum ManualSync {
             case .device: return "device"
             case .inactiveGarminWatch: return "Garmin watch (not active)"
             case .appleHealthImport: return "Apple Health import"
+            case .garminCloud: return "Garmin Connect"
             }
         }.joined(separator: ", ")
     }

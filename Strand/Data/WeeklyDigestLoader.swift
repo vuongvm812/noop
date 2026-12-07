@@ -27,10 +27,24 @@ enum WeeklyDigestLoader {
     @MainActor
     static func load(repo: Repository, anchorDay: String,
                      calendar: Calendar = .current) async -> WeeklyDigestWatchSeries {
-        guard let store = await repo.storeHandle(),
-              let watchId = watchId(store: store, activeDeviceId: repo.deviceId, anchorDay: anchorDay)
-        else { return WeeklyDigestWatchSeries() }
+        guard let store = await repo.storeHandle() else { return WeeklyDigestWatchSeries() }
+        guard let watchId = watchId(store: store, activeDeviceId: repo.deviceId, anchorDay: anchorDay)
+        else { return await cloudSeries(store: store, anchorDay: anchorDay) }
         return await watchSeries(store: store, watchId: watchId, anchorDay: anchorDay, calendar: calendar)
+    }
+
+    /// Without a watch, Garmin Connect cloud still supplies VO₂max (and nothing else).
+    @MainActor
+    static func cloudSeries(store: WhoopStore, anchorDay: String) async -> WeeklyDigestWatchSeries {
+        guard let monday = WeeklyDigestEngine.mondayOfWeek(containing: anchorDay),
+              let cloudId = await IntelligenceEngine.garminCloudVo2SourceId(store: store)
+        else { return WeeklyDigestWatchSeries() }
+        let fromDay = WeeklyDigestEngine.addDays(monday, -historyDays)
+        var vo2: [String: Double] = [:]
+        for p in await IntelligenceEngine.garminVo2maxPoints(store: store, watchId: cloudId,
+                                                             to: WeeklyDigestEngine.addDays(monday, 6))
+        where p.day >= fromDay { vo2[p.day] = p.value }
+        return WeeklyDigestWatchSeries(vo2max: vo2)
     }
 
     /// The snapshot values (catalog id → day → value) over the digest's six weeks around `anchorDay`, for the
