@@ -243,6 +243,63 @@ Given `(TRIMP, reference_strain)` pairs, fits `D` via a through-origin least-squ
 
 ---
 
+## `BodyBatteryEngine` — **Body Battery** (0–100 intraday energy reserve)
+
+A reserve that fills during restorative time and empties with autonomic stress and cardiac load,
+modelled at 15-minute resolution. The concept follows consumer energy-reserve reads (Garmin Body
+Battery, built on Firstbeat's stress and recovery analysis); the model below is NOOP's own over signals
+it already computes, and none of its constants comes from either. The rates are **tuning choices that
+have not been validated against a reference device**. Swift and Kotlin are byte-identical
+(`BodyBatteryEngineTests` / `BodyBatteryEngineTest`). It is on by default and shown without an
+"estimate" label, by owner decision.
+
+**Morning level**
+
+| Available | Level |
+|---|---|
+| Charge and Rest | 0.7 × Charge + 0.3 × Rest |
+| Charge only / Rest only | that score |
+| neither | the previous day's end level |
+| none of the above | 50 (neutral) |
+
+With a score, the level is pinned at wake (the end of the day's night, else 06:00): later slots
+integrate forward and earlier ones backward. With a previous day's end level, the pre-wake path is then
+shifted so that it starts there at midnight, the shift fading linearly to zero at wake, so the series is
+continuous with yesterday and still lands on the morning level. A carried or neutral level is pinned at
+midnight. Every step is clamped to 0–100.
+
+**The day's night** (for the wake anchor and the overnight recharge only; the per-slot change counts
+every sleep span, with overlapping spans merged). Spans no more than 2 h apart form one night, whose
+asleep time is the sum of its spans without the gaps. Of the nights ending inside the day's window, the
+one with the most sleep among those ending before 15:00 is chosen; if none ends before then, the one
+with the most sleep overall.
+
+**Per-slot change**
+
+| Condition | Points per hour |
+|---|---|
+| asleep | + 8 × quality, quality = (0.5 + 0.75 × Rest/100, or 1) × (HRV ÷ baseline clamped 0.75–1.25, or 1) |
+| awake, worn, stress level < 1.0, ≥ 90 % of motion records still, no cardiac load | + 4 × (1 − level) |
+| awake, worn, otherwise | − (0.5 + 1.5 × stress level); an unscored hour costs 0.5 |
+| awake, worn, hour masked as activity | − 2.75 |
+| awake, no heart rate | 0 (nothing is invented) |
+
+Cardiac load is subtracted on top: − 0.12 × Edwards TRIMP (`StrainScorer`'s %HRR zones; one hour in
+zone 3 = 21.6 points). Stress is `DaytimeStress.analyze`'s day-relative hourly level (0–3); stillness
+is `WorkoutDetector.activitySeries` against `motionThreshold`.
+
+**Daily figures** (computed id `my-whoop-noop`): `body_battery_charged` (sum of rises),
+`body_battery_drained` (sum of falls), `body_battery_end`, and `body_battery_recharge`, which fills the
+weekly digest's recharge on days a Garmin watch has none. An active Garmin watch's own Body Battery wins
+and nothing is computed. A Garmin export's charged / drained values are reference keys
+(`WearableHistory.referenceKeys`) and never fill the computed rows.
+
+Recharge needs a night and a score, and is never negative nor above the morning level. With a previous
+day's end level (the level at midnight, which already holds any sleep before it) it is morning level −
+previous end + the modelled recharge of the night's sleep before midnight. Without one it is the
+modelled recharge of the whole night. This definition differs from Garmin's (post-wake peak minus
+pre-sleep low), although both share the weekly digest's row.
+
 ## `SleepDebt` — actionable next-night sleep target
 
 The displayed debt is a planning estimate, not an hour-for-hour bank of every

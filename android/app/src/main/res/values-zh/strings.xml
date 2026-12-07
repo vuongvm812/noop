@@ -3033,6 +3033,7 @@
     <string name="weekly_digest_metric_respiration">呼吸</string>
     <string name="weekly_digest_metric_skin_temp">皮肤温度</string>
     <string name="weekly_digest_metric_stress">压力</string>
+    <string name="today_card_body_battery">身体电量</string>
     <string name="weekly_digest_metric_body_battery_recharge">Body Battery 充能</string>
     <string name="weekly_digest_metric_training_load">训练负荷</string>
     <string name="weekly_digest_metric_vo2max">VO₂max</string>

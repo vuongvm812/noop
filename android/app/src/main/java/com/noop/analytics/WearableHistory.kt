@@ -20,8 +20,11 @@ object WearableHistory {
     val sourceIds: List<String> = listOf("garmin-import", "oura-import", "oura-api", "fitbit-import", "huawei-import")
 
     /** The brand's OWN scores an export carries: reference values a history read never resolves as a
-     *  NOOP metric of the same key. Mirrors the Swift `WearableHistory.referenceKeys` set. */
-    val referenceKeys: Set<String> = setOf("stress", "ref_readiness_score", "ref_sleep_score")
+     *  NOOP metric of the same key. Garmin's Body Battery charged / drained share keys with NOOP's own
+     *  computed rows, so they are here too. Mirrors the Swift `WearableHistory.referenceKeys` set. */
+    val referenceKeys: Set<String> = setOf(
+        "stress", "ref_readiness_score", "ref_sleep_score", "body_battery_charged", "body_battery_drained",
+    )
 
     /** True when a metric-series history read may take [key] from an export namespace.
      *  Swift twin: `WearableHistory.seriesKeyAllowed`. */

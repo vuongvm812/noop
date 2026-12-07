@@ -36,6 +36,8 @@ enum KeyMetric: String, CaseIterable, Identifiable {
     /// The latest VO₂max (#57), the same value the "Your Cards" VO₂max card shows. Taps through to its
     /// trend detail.
     case vo2max
+    /// Body Battery, the 0–100 energy reserve from `BodyBatteryLoader` (a Garmin watch's own when active).
+    case bodyBattery
 
     var id: String { rawValue }
 
@@ -58,13 +60,14 @@ enum KeyMetric: String, CaseIterable, Identifiable {
         case .stress:      return String(localized: "Stress")
         // Same label (and translation key) as the "Your Cards" VO₂max card.
         case .vo2max:      return String(localized: "VO₂ Max")
+        case .bodyBattery: return String(localized: "Body Battery")
         }
     }
 
     /// The default grid order when the user hasn't customised the layout. Stress and VO₂max (#57) close
     /// it; a customised layout gains them once through `KeyMetricPrefs.runMigrations`.
     static let defaultOrder: [KeyMetric] = [
-        .charge, .effort, .rest, .hrv, .restingHr,
+        .charge, .effort, .rest, .bodyBattery, .hrv, .restingHr,
         .bloodOxygen, .respiratory, .steps, .weight, .calories, .stress, .vo2max, .skinTemp,
     ]
 }
@@ -104,6 +107,31 @@ enum KeyMetricPrefs {
             }
         }
         return result
+    }
+
+    // MARK: - Body Battery migration
+
+    /// Set once Body Battery has been added to a saved layout, so removing it sticks.
+    static let bodyBatteryMigrationKey = "today.keyMetrics.migratedBodyBattery"
+
+    /// Add the Body Battery tile and Your Cards row to a customised layout, once. A layout never saved
+    /// uses the defaults, which already list both. The tile goes after Rest (else first) so the collapsed
+    /// grid shows it; the card goes first.
+    static func runBodyBatteryMigration(_ defaults: UserDefaults = .standard) {
+        guard !defaults.bool(forKey: bodyBatteryMigrationKey) else { return }
+        var metrics = decodeEnabled(defaults.string(forKey: layoutKey) ?? "")
+        if defaults.string(forKey: layoutKey)?.isEmpty == false, !metrics.isEmpty, !metrics.contains(.bodyBattery) {
+            metrics.insert(.bodyBattery, at: metrics.firstIndex(of: .rest).map { $0 + 1 } ?? 0)
+            defaults.set(encode(metrics), forKey: layoutKey)
+        }
+        if let raw = defaults.string(forKey: DashboardCardPrefs.selectionKey), !raw.isEmpty {
+            var cards = DashboardCardPrefs.decodeEnabled(raw)
+            if !cards.contains(.bodyBattery) {
+                cards.insert(.bodyBattery, at: 0)
+                defaults.set(DashboardCardPrefs.encode(cards), forKey: DashboardCardPrefs.selectionKey)
+            }
+        }
+        defaults.set(true, forKey: bodyBatteryMigrationKey)
     }
 
     // MARK: - #57 migration: the Stress card becomes a tile, VO₂max joins

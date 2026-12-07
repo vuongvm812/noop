@@ -20,8 +20,11 @@ public enum WearableHistory {
 
     /// The brand's OWN scores an export carries (Garmin stress, Oura readiness, a sleep score). They are
     /// reference values: a history read never resolves one of them as a NOOP metric of the same key.
+    /// Garmin's Body Battery charged / drained share keys with NOOP's own computed rows, so they are here too.
     /// Mirrors the Kotlin `WearableHistory` object's `referenceKeys` set.
-    public static let referenceKeys: Set<String> = ["stress", "ref_readiness_score", "ref_sleep_score"]
+    public static let referenceKeys: Set<String> = [
+        "stress", "ref_readiness_score", "ref_sleep_score", "body_battery_charged", "body_battery_drained",
+    ]
 
     /// True when a metric-series history read may take `key` from an export namespace.
     /// Kotlin twin: `WearableHistory.seriesKeyAllowed`.

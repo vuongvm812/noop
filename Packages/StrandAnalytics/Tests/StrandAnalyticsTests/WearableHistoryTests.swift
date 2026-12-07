@@ -42,6 +42,13 @@ final class WearableHistoryTests: XCTestCase {
         }
     }
 
+    /// Garmin's charged / drained never fill the NOOP-computed rows of the same key.
+    func testBodyBatteryTotalsAreReferenceKeys() {
+        XCTAssertFalse(WearableHistory.seriesKeyAllowed("body_battery_charged"))
+        XCTAssertFalse(WearableHistory.seriesKeyAllowed("body_battery_drained"))
+        XCTAssertTrue(WearableHistory.seriesKeyAllowed("steps"))
+    }
+
     /// A WHOOP wearer's exports are history only: they never seed a WHOOP baseline (#459).
     func testWhoopWearerGetsNoSeedSources() {
         XCTAssertEqual(WearableHistory.baselineSeedIds(activeDeviceId: "my-whoop"), [])

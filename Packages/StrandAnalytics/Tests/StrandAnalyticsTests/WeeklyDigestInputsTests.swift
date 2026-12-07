@@ -87,4 +87,11 @@ final class WeeklyDigestInputsTests: XCTestCase {
         XCTAssertEqual(m[.charge], ["2026-06-08": 70, "2026-06-09": 66, "2026-06-10": 61])
         XCTAssertNil(m[.stress])
     }
+
+    func testComputedBodyBatteryRechargeFillsOnlyTheDaysTheWatchLeaves() {
+        let out = WeeklyDigestInputs.series(days: [], watch: WeeklyDigestWatchSeries(
+            bodyBatteryRecharge: ["2026-06-01": 40],
+            computedBodyBatteryRecharge: ["2026-06-01": 70, "2026-06-02": 55]))
+        XCTAssertEqual(out[.bodyBatteryRecharge], ["2026-06-01": 40, "2026-06-02": 55])
+    }
 }

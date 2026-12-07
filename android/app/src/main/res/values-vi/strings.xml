@@ -3005,6 +3005,7 @@
     <string name="weekly_digest_metric_deep_sleep">Ngủ sâu</string>
     <string name="weekly_digest_metric_rem_sleep">Giấc ngủ REM</string>
     <string name="weekly_digest_metric_sleep_score">Điểm giấc ngủ</string>
+    <string name="today_card_body_battery">Pin cơ thể</string>
     <string name="weekly_digest_metric_body_battery_recharge">Sạc lại Body Battery</string>
     <string name="weekly_digest_metric_vo2max">VO₂max</string>
     <string name="weekly_digest_value_hours">%1$s giờ</string>
