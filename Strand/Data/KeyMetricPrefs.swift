@@ -27,9 +27,8 @@ enum KeyMetric: String, CaseIterable, Identifiable {
     case weight
     case calories
     /// Added 2026-08-24 (queue 11c follow-up): Skin Temp was already a "Your Cards" (`DashboardCard`)
-    /// option, but was never offered as a Key Metrics tile — not a bug, just never added. New case, NOT
-    /// added to `defaultOrder` below, so an existing user's saved layout (and a fresh install's default)
-    /// is byte-identical to before; only opts in via the layout editor.
+    /// option, but was never offered as a Key Metrics tile. In `defaultOrder` since the Home skin temp
+    /// change; a customised layout gains it once through `SkinTempEcgLayoutMigration`.
     case skinTemp
     /// Today's stress (#57): the latest level from the one `StressToday` resolver, Garmin's own 0-100 or
     /// NOOP's 0-3. Replaced the #42 Stress card under Heart Rate; tapping it opens the Stress screen.
@@ -66,7 +65,7 @@ enum KeyMetric: String, CaseIterable, Identifiable {
     /// it; a customised layout gains them once through `KeyMetricPrefs.runMigrations`.
     static let defaultOrder: [KeyMetric] = [
         .charge, .effort, .rest, .hrv, .restingHr,
-        .bloodOxygen, .respiratory, .steps, .weight, .calories, .stress, .vo2max,
+        .bloodOxygen, .respiratory, .steps, .weight, .calories, .stress, .vo2max, .skinTemp,
     ]
 }
 

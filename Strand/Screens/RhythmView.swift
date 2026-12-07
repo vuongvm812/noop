@@ -43,6 +43,11 @@ public enum RhythmConsent {
         !storedVersion.isEmpty && storedVersion == currentVersion
     }
 
+    /// True when the feature is switched on AND the current disclaimer has been accepted.
+    public static func isGiven(enabled: Bool, acceptedVersion: String) -> Bool {
+        enabled && isAccepted(acceptedVersion)
+    }
+
     /// The points the user must read before turning the feature on (spec §9). Each is its
     /// own line (head + body), like `Terms.points`. No condition name, no diagnosis, no
     /// "consider a clinician" verdict — this is a visualization, not a screen.
@@ -187,11 +192,12 @@ struct RhythmConsentGate: View {
 /// world (never red). The identity diagonal is shown for reference. Decorative for
 /// accessibility (the numbers + label carry the meaning). Hover, or touch-and-hold then drag,
 /// snaps a cursor to the nearest pair and reads both intervals in ms (#58).
-private struct PoincarePlot: View {
+struct PoincarePlot: View {
     let points: [RhythmScreener.PoincarePoint]
     /// The world colour the cloud + axes are drawn in (Rest blue — calm, never alarm).
     var tint: Color = StrandPalette.restColor
     var brightTint: Color = StrandPalette.restBright
+    var height: CGFloat = NoopMetrics.chartHeight
 
     /// Fixed physiological plot bounds (ms) so the same rhythm always reads at the same
     /// scale night-to-night — 300…1500 ms covers ~40…200 bpm, the readable resting band.
@@ -268,7 +274,7 @@ private struct PoincarePlot: View {
             .chartScrubHaptic(hit)
             .frame(maxWidth: .infinity, alignment: .center)
         }
-        .frame(height: NoopMetrics.chartHeight)
+        .frame(height: height)
         .accessibilityHidden(true)
     }
 }
@@ -334,7 +340,9 @@ struct RhythmView: View {
     /// The readable window whose stats we headline — prefer the most-varied readable
     /// window so the "what a diffuse cloud looks like" example is the informative one;
     /// fall back to the first readable window, then nil.
-    private var headlineWindow: RhythmScreener.WindowResult? {
+    private var headlineWindow: RhythmScreener.WindowResult? { Self.headlineWindow(in: windows) }
+
+    static func headlineWindow(in windows: [RhythmScreener.WindowResult]) -> RhythmScreener.WindowResult? {
         let readable = windows.filter { $0.label != .unreadable }
         return readable.first(where: { $0.label == .varied })
             ?? readable.first(where: { $0.label == .occasionalEctopy })
@@ -419,7 +427,7 @@ struct RhythmView: View {
         let label = night?.overall ?? headlineWindow?.label ?? .unreadable
         return HStack(spacing: 6) {
             Image(systemName: Self.statusIcon(label))
-            Text(chipLabel(label))
+            Text(Self.chipLabel(label))
         }
         .font(StrandFont.subhead)
         .foregroundStyle(StrandPalette.restBright)
@@ -431,7 +439,7 @@ struct RhythmView: View {
 
     /// The SHORT neutral status word inside the chip (the sentence-length `headlineDetail` reads below).
     /// Compact so the chip renders like OpenStrap's, not a full-width banner. Non-diagnostic wording.
-    private func chipLabel(_ label: RhythmRegularity) -> String {
+    static func chipLabel(_ label: RhythmRegularity) -> String {
         switch label {
         case .steady:           return String(localized: "Steady")
         case .occasionalEctopy: return String(localized: "Some variation")
@@ -442,7 +450,7 @@ struct RhythmView: View {
 
     /// A calm, non-alarm SF Symbol per neutral state — a check for steady, the ECG waveform for any
     /// variation (never a warning triangle), a question mark when unread. No red, no alarm (§11).
-    private static func statusIcon(_ label: RhythmRegularity) -> String {
+    static func statusIcon(_ label: RhythmRegularity) -> String {
         switch label {
         case .steady:                    return "checkmark.circle.fill"
         case .occasionalEctopy, .varied: return "waveform.path.ecg"

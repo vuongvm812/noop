@@ -1620,6 +1620,7 @@ struct TodayView: View {
         .onAppear {
             DashboardCardPrefs.migrateLegacyStepsAverage()
             KeyMetricPrefs.runMigrations()   // #57: Stress card → tile, VO₂max joins
+            SkinTempEcgLayoutMigration.run()
             if derivedKey != todayInputKey {
                 derived = buildDerived()
                 derivedKey = todayInputKey
@@ -2701,6 +2702,8 @@ struct TodayView: View {
             // would take you off Today, which is the discoverability problem this card exists to solve.
             pinnedCardActionRow(icon: card.icon, tint: tint, title: card.title, subtitle: card.subtitle,
                                 value: dashboardValue(card)) { showCoachLauncher = true }
+        case .ecg:
+            EcgHomeCard()
         }
     }
 
@@ -2723,6 +2726,7 @@ struct TodayView: View {
         case .hydration:   return StrandPalette.metricCyan
         case .coupled:     return StrandPalette.chargeColor
         case .coach:       return StrandPalette.accent
+        case .ecg:         return StrandPalette.restColor
         }
     }
 
@@ -2737,7 +2741,7 @@ struct TodayView: View {
             return card.unit.isEmpty ? s : "\(s) \(card.unit)"
         }
         switch card {
-        case .stepsAverage30:
+        case .stepsAverage30, .ecg:
             return "" // The self-loading card owns its result and coverage together.
         case .hrv:
             #if DEBUG

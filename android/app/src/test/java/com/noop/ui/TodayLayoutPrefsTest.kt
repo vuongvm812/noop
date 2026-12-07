@@ -198,7 +198,7 @@ class TodayLayoutPrefsTest {
         assertEquals("charge,hrv,vo2max", KeyMetricPrefs.migratedForStressVo2("charge,hrv", "journal,stress"))
         assertEquals(null, KeyMetricPrefs.migratedForStressVo2("vo2max,stress", ""))
         assertEquals(null, KeyMetricPrefs.migratedForStressVo2("bogus", ""))
-        assertEquals(listOf(KeyMetric.STRESS, KeyMetric.VO2MAX), KeyMetric.defaultOrder.takeLast(2))
+        assertEquals(listOf(KeyMetric.STRESS, KeyMetric.VO2MAX, KeyMetric.SKIN_TEMP), KeyMetric.defaultOrder.takeLast(3))
         assertEquals("stress", KeyMetric.STRESS.raw)
         assertEquals("vo2max", KeyMetric.VO2MAX.raw)
     }

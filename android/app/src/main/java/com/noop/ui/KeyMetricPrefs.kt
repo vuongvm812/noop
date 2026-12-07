@@ -33,9 +33,8 @@ enum class KeyMetric(val raw: String, @StringRes val titleRes: Int) {
     CALORIES("calories", R.string.today_metric_calories),
     // Added 2026-08-24 (queue 11c follow-up): Skin Temp was already a "Your Cards" (DashboardCard)
     // option, but was never offered as a Key Metrics tile — not a bug, just never added. Reuses
-    // DashboardCard.SKIN_TEMP's own title resource rather than adding a new one. New case, NOT added
-    // to defaultOrder below, so an existing user's saved layout (and a fresh install's default) is
-    // byte-identical to before; only opts in via the layout editor.
+    // DashboardCard.SKIN_TEMP's own title resource rather than adding a new one. In defaultOrder since
+    // the Home skin temp change; a customised layout gains it once through [SkinTempLayoutMigration].
     SKIN_TEMP("skinTemp", R.string.today_card_skin_temp),
 
     /** Today's stress (#57): the latest level from the one [com.noop.analytics.StressToday] resolver,
@@ -54,7 +53,7 @@ enum class KeyMetric(val raw: String, @StringRes val titleRes: Int) {
          *  customised layout gains them once through [KeyMetricPrefs.runMigrations]. */
         val defaultOrder: List<KeyMetric> = listOf(
             CHARGE, EFFORT, REST, HRV, RESTING_HR,
-            BLOOD_OXYGEN, RESPIRATORY, STEPS, WEIGHT, CALORIES, STRESS, VO2MAX,
+            BLOOD_OXYGEN, RESPIRATORY, STEPS, WEIGHT, CALORIES, STRESS, VO2MAX, SKIN_TEMP,
         )
     }
 }

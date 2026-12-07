@@ -53,6 +53,19 @@ public struct HRWindowStats: Sendable, Equatable {
     public init(n: Int, avg: Double?, max: Int?) { self.n = n; self.avg = avg; self.max = max }
 }
 
+/// One banked ECG reading: when it started and ended (wall-clock seconds) and how many records it holds.
+public struct EcgCaptureSummary: Equatable, Sendable {
+    public let startTs: Int
+    public let endTs: Int
+    public let recordCount: Int
+
+    public init(startTs: Int, endTs: Int, recordCount: Int) {
+        self.startTs = startTs
+        self.endTs = endTs
+        self.recordCount = recordCount
+    }
+}
+
 extension WhoopStore {
     /// Shared decoder, JSONDecoder is stateless across decodes and was previously allocated once
     /// per event row. Battery events are dense (~every 8 min), so a multi-year read decodes
@@ -938,6 +951,27 @@ extension WhoopStore {
                     SELECT (SELECT MAX(ts) FROM ppgHrSample WHERE deviceId = ?)
                 )
                 """, arguments: [deviceId, deviceId])
+        }
+    }
+
+    /// The newest banked ECG reading for `deviceId`, or nil when the table holds none.
+    ///
+    /// A reading is the run of `ecgWaveformSample` records ending at the newest one in which no two
+    /// neighbouring record seconds are more than `maxGapSeconds` apart; the strap banks one or two records
+    /// a second while it records. Only timestamps are read, never the waveform blobs (#752).
+    public func lastEcgCapture(deviceId: String, maxGapSeconds: Int = 10) async throws -> EcgCaptureSummary? {
+        try syncRead { db in
+            let cursor = try Int.fetchCursor(db, sql: """
+                SELECT ts FROM ecgWaveformSample WHERE deviceId = ? ORDER BY ts DESC
+                """, arguments: [deviceId])
+            guard let newest = try cursor.next() else { return nil }
+            var oldest = newest
+            var count = 1
+            while let ts = try cursor.next(), oldest - ts <= maxGapSeconds {
+                oldest = ts
+                count += 1
+            }
+            return EcgCaptureSummary(startTs: oldest, endTs: newest, recordCount: count)
         }
     }
 
