@@ -18,9 +18,16 @@ via the App Store). Issue #1314 permits one narrow exception: a default-off Expe
 export data one way to an HTTP(S) endpoint the user owns and configures. It must remain outside strap
 sync, never read data back, and ship no receiver or hosted service in this repository.
 
+**This fork adds one owner-approved exception:** an opt-in, read-only Garmin Connect lane on iOS and macOS
+(`Packages/GarminCloud`, `Strand/GarminCloud`) that signs in to the user's own Garmin account and copies
+workouts and VO₂ max into the local database. It does nothing until the user signs in, never writes to
+Garmin, stores tokens only, and relies on an unofficial API that may break. Its boundary is in
+[`docs/SCOPE.md`](docs/SCOPE.md); do not widen it without the owner.
+
 These are hard constraints, not preferences. A PR is out of scope if it:
 - adds a server, account, cloud dependency, or sends data off-device without the explicit user export
-  boundary in [`docs/SCOPE.md`](docs/SCOPE.md) (including #1314's one-way self-hosted push);
+  boundary in [`docs/SCOPE.md`](docs/SCOPE.md) (including #1314's one-way self-hosted push and this fork's
+  read-only Garmin Connect lane);
 - adds analytics/telemetry/crash-reporting that phones home;
 - adds WHOOP firmware, decompiled app code, logos/assets, or any DRM circumvention. NOOP is
   **clean-room interoperability** with hardware the user owns — keep it that way. (That bars

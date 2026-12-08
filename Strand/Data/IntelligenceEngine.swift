@@ -641,7 +641,7 @@ final class IntelligenceEngine: ObservableObject {
     /// points come first; the Garmin export's fill the days the watch lacks (#71). Kotlin twin:
     /// `IntelligenceEngine.watchVo2max`.
     func watchVo2max(store: WhoopStore, satKey: String) async -> Double? {
-        guard let watchId = activeGarminWatchId(store: store) else { return nil }
+        guard let watchId = await garminVo2SourceId(store: store) else { return nil }
         return await garminWatchVo2max(store: store, watchId: watchId, satKey: satKey)
     }
 
@@ -652,18 +652,39 @@ final class IntelligenceEngine: ObservableObject {
         return FusionSource.isGarminWatchId(watchId) ? watchId : nil
     }
 
+    /// The id whose Garmin VO₂max overrides NOOP's estimate: the active watch, else Garmin Connect cloud
+    /// once it has stored a value, else nil (an export alone, without either, overrides nothing).
+    func garminVo2SourceId(store: WhoopStore) async -> String? {
+        if let watchId = activeGarminWatchId(store: store) { return watchId }
+        return await Self.garminCloudVo2SourceId(store: store)
+    }
+
+    /// "garmin-cloud" when it holds a VO₂max point, else nil.
+    static func garminCloudVo2SourceId(store: WhoopStore) async -> String? {
+        let points = (try? await store.metricSeries(deviceId: WorkoutSource.garminCloudSource, key: "vo2max",
+                                                    from: "0000-01-01", to: "9999-12-31")) ?? []
+        return points.isEmpty ? nil : WorkoutSource.garminCloudSource
+    }
+
     /// `watchVo2max` for an already resolved watch id. Kotlin twin: `IntelligenceEngine.garminWatchVo2max`.
     func garminWatchVo2max(store: WhoopStore, watchId: String, satKey: String) async -> Double? {
         GarminScoringInputs.watchVo2max(await Self.garminVo2maxPoints(store: store, watchId: watchId, to: satKey), weekKey: satKey)
     }
 
-    /// The Garmin VO₂max points on or before `to`: the watch's own, then the export's on the days the watch
-    /// has none (`GarminScoringInputs.vo2maxPoints`). Kotlin twin: `garminVo2maxPoints`.
+    /// The Garmin VO₂max points on or before `to`: the watch's own, then Garmin Connect cloud's, then the
+    /// export's (`GarminScoringInputs.vo2maxPoints`). `watchId` is "garmin-cloud" when no watch is active.
+    /// Kotlin twin: `garminVo2maxPoints` (no cloud lane on Android).
     static func garminVo2maxPoints(store: WhoopStore, watchId: String, to: String) async -> [(day: String, value: Double)] {
         let watch = (try? await store.metricSeries(deviceId: watchId, key: "vo2max", from: "0000-01-01", to: to)) ?? []
+        let cloud = (try? await store.metricSeries(deviceId: WorkoutSource.garminCloudSource, key: "vo2max",
+                                                   from: "0000-01-01", to: to)) ?? []
         let imported = (try? await store.metricSeries(deviceId: "garmin-import", key: "vo2max", from: "0000-01-01", to: to)) ?? []
+        // The same two-tier fold twice: cloud wins over the export, then the watch wins over both.
         return GarminScoringInputs.vo2maxPoints(
-            watch: watch.map { (day: $0.day, value: $0.value) }, imported: imported.map { (day: $0.day, value: $0.value) })
+            watch: watch.map { (day: $0.day, value: $0.value) },
+            imported: GarminScoringInputs.vo2maxPoints(
+                watch: cloud.map { (day: $0.day, value: $0.value) },
+                imported: imported.map { (day: $0.day, value: $0.value) }))
     }
 
     /// Writes the Garmin VO₂max of every day before `beforeDay` the 28-day rule covers, tagged `garmin`
@@ -671,7 +692,7 @@ final class IntelligenceEngine: ObservableObject {
     /// export imported after pairing shows Garmin's numbers in the VO₂max history. `watchId` is the resolved
     /// active watch (`activeGarminWatchId`). Idempotent. Kotlin twin: `persistWatchVo2maxHistory`.
     func persistWatchVo2maxHistory(store: WhoopStore, watchId: String, computedId: String, beforeDay: String) async {
-        guard FusionSource.isGarminWatchId(watchId) else { return }
+        guard FusionSource.isGarminWatchId(watchId) || watchId == WorkoutSource.garminCloudSource else { return }
         let days = GarminScoringInputs.watchVo2maxDays(
             await Self.garminVo2maxPoints(store: store, watchId: watchId, to: beforeDay), beforeDayKey: beforeDay)
         guard !days.isEmpty else { return }
@@ -746,7 +767,7 @@ final class IntelligenceEngine: ObservableObject {
         let newestDay = AnalyticsEngine.dayString(Self.midnightLocal(now, offsetSec: tzOffset), offsetSec: tzOffset)
         let merged = (await repo.dailyMetrics(fromDay: "0000-01-01", toDay: newestDay)).sorted { $0.day < $1.day }
         guard let firstDay = merged.first?.day else { return }
-        let watchId = activeGarminWatchId(store: store)
+        let watchId = await garminVo2SourceId(store: store)
         var watchPoints: [(day: String, value: Double)]?
         if let watchId { watchPoints = await Self.garminVo2maxPoints(store: store, watchId: watchId, to: newestDay) }
         var regularityByDay: [String: Double] = [:]
@@ -2833,7 +2854,7 @@ final class IntelligenceEngine: ObservableObject {
         var faMerged: [String: DailyMetric] = [:]
         for d in faPriorDaily { faMerged[d.day] = d }
         for d in dailies { faMerged[d.day] = d }
-        let faWatchId = activeGarminWatchId(store: store)
+        let faWatchId = await garminVo2SourceId(store: store)
         var faWatchPoints: [(day: String, value: Double)]?
         if let faWatchId { faWatchPoints = await Self.garminVo2maxPoints(store: store, watchId: faWatchId, to: newestDay) }
         var regularityByDay: [String: Double] = [:]

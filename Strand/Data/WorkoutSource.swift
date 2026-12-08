@@ -28,6 +28,10 @@ enum WorkoutSource: Equatable {
     /// the detail reads them from here, as for a synced watch.
     static let garminImportSource = "garmin-import"
 
+    /// The opt-in Garmin Connect cloud lane's namespace (`GarminCloudSync`). Its rows are Garmin activity
+    /// summaries with no heart-rate trace of their own, so unlike a synced watch the trace is read from the strap.
+    static let garminCloudSource = "garmin-cloud"
+
     static func classify(_ source: String) -> WorkoutSource {
         let s = source.lowercased()
         if s.hasSuffix("-noop") { return .detected }   // BEFORE whoop: "my-whoop-noop" contains "whoop"
@@ -35,7 +39,7 @@ enum WorkoutSource: Equatable {
         if s == "lifting" { return .lifting }          // imported Hevy / Liftosaur strength session
         if s == "activity-file" { return .activityFile } // imported GPX / TCX / FIT activity file
         if isAppleHealth(s) { return .apple }          // both spellings → Apple Health
-        if s == garminImportSource { return .garmin }   // Garmin export import: the watch's own FIT activities
+        if s == garminImportSource || s == garminCloudSource { return .garmin } // Garmin export / Connect cloud
         if GarminWorkoutEffort.isWatchSource(s) { return .garmin } // Garmin history sync (#50)
         if s.contains("whoop") { return .whoop }
         return .apple

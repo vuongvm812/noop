@@ -77,6 +77,12 @@ I don't wear a WHOOP. I wear a **Garmin**. I forked NOOP so I could get its on-d
 - **Garmin Connect export import.** NOOP reads the current "Export Your Data" ZIP: sleep, resting HR, HRV, steps and stress.
 - **Imported history feeds every screen and every calculation:** Today, Sleep, Trends, baselines, sleep need and debt, training load, illness warnings and correlations. The watch's own data wins on any overlapping day, and nothing is counted twice.
 
+**Optional Garmin Connect sync (iOS and macOS, off until you sign in):**
+
+- Sign in under Data Sources and each Sync copies your Garmin Connect workouts and VO₂ max into the local database, merging with workouts NOOP already has.
+- This is an exception to the offline, no-account design: it needs your Garmin account and contacts Garmin's servers. It only reads, and your password is not stored.
+- It uses Garmin's **unofficial** interface, so it may stop working or be blocked. See [docs/SCOPE.md](docs/SCOPE.md).
+
 **Today does more:**
 
 - **Supplements card.** Log today's supplements (yes/no or an amount with a unit) right on Today instead of in the Journal.
@@ -579,7 +585,8 @@ Every arrow stays on your machine.
 
 ## Privacy
 
-**Offline by default.** NOOP has no server, no telemetry, and no account. Your strap data, imports,
+**Offline by default.** NOOP has no server, no telemetry, and no NOOP account (the optional Garmin Connect
+sync uses your own Garmin account, and only once you sign in). Your strap data, imports,
 and computed metrics live in a local SQLite database on your device. They leave only through an
 export or optional network feature you deliberately configure, including Android's default-off
 Experimental one-way push to your own endpoint; see

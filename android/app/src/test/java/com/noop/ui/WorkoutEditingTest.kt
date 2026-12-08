@@ -49,6 +49,17 @@ class WorkoutEditingTest {
     }
 
     @Test
+    fun classify_garminCloudIsAnImportedGarminRow_notAWatch() {
+        assertEquals(WorkoutSource.GARMIN, WorkoutEditing.classify("garmin-cloud"))
+        assertNull(com.noop.data.DeviceBrandCatalog.watchSpecForSource("garmin-cloud"))
+        // No trace is stored under the cloud id: HR comes from the worn strap, as on Swift.
+        assertEquals(
+            com.noop.data.WhoopRepository.importedSourceIdsFor("whoop-aa"),
+            com.noop.data.WhoopRepository.workoutHrDeviceIds("garmin-cloud", "garmin-cloud", "whoop-aa"),
+        )
+    }
+
+    @Test
     fun displaySport_renamesDetectedToken() {
         assertEquals("Activity", WorkoutEditing.displaySport("detected"))
         assertEquals("Running", WorkoutEditing.displaySport("Running"))

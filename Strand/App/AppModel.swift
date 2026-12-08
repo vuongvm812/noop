@@ -64,6 +64,8 @@ final class AppModel: ObservableObject {
     let behavior = BehaviorStore()
     /// On-device WHOOP-style recovery/strain/sleep computation from raw strap streams.
     let intelligence: IntelligenceEngine
+    /// The opt-in Garmin Connect lane. Lazy: nothing is built until Sync or Data Sources asks for it.
+    private(set) lazy var garminCloudSync = GarminCloudSync(repo: repo)
 
     /// Opt-in AI coach (bring-your-own-key) , the one networked feature, off until the user enables it.
     let coach: AICoachEngine
@@ -1598,7 +1600,8 @@ final class AppModel: ObservableObject {
         #endif
         let jobs = ManualSync.jobs(source: todayRefreshSource,
                                    hasInactiveGarminWatch: sourceCoordinator?.inactiveGarminWatch != nil,
-                                   canImportAppleHealth: canImportHealth)
+                                   canImportAppleHealth: canImportHealth,
+                                   canPullGarminCloud: garminCloudSync.isSignedIn)
         manualSyncPending = true
         manualSyncRequested = true
         manualSyncAwaitingJobs = true
@@ -1667,6 +1670,17 @@ final class AppModel: ObservableObject {
             #else
             return .notStarted
             #endif
+        case .garminCloud:
+            let running = garminCloudSync.isBusy
+            manualSyncImportsRunning += 1
+            Task { @MainActor [weak self] in
+                let summary = await self?.garminCloudSync.syncIfSignedIn()
+                guard let self else { return }
+                self.manualSyncImportsRunning -= 1
+                // A pull that outlasted the wait stored rows the manual recompute did not see.
+                if summary?.storedAnything == true, !self.manualSyncAwaitingJobs { await self.rescoreGarminCloud() }
+            }
+            return running ? .alreadyRunning : .kicked
         }
     }
 
@@ -1734,6 +1748,17 @@ final class AppModel: ObservableObject {
             await self.healthWriteBack?()
         }
         #endif
+    }
+
+    /// The Garmin card's own sync: pull (a no-op when signed out) and, if it stored anything, rescore.
+    func syncGarminCloud() async {
+        guard let summary = await garminCloudSync.syncIfSignedIn(), summary.storedAnything else { return }
+        await rescoreGarminCloud()
+    }
+
+    private func rescoreGarminCloud() async {
+        await intelligence.analyzeRecent(force: true, skipIfUnchanged: false, triggerLabel: "garmin-cloud")
+        await repo.refresh()
     }
 
     /// Re-issue the BLE realtime arm WITHOUT touching the ref-count , used when a fresh

@@ -59,9 +59,11 @@ public enum FusionSource: String, Equatable, Sendable, CaseIterable, Codable {
         return FusionSource(rawValue: id)
     }
 
-    /// True for a paired Garmin watch's registry id. Kotlin twin: `FusionSource.isGarminWatchId`.
+    /// True for a paired Garmin watch's registry id. The export ("garmin-import") and Garmin Connect cloud
+    /// ("garmin-cloud") namespaces share the prefix and are not watches.
+    /// Kotlin twin: `FusionSource.isGarminWatchId`.
     public static func isGarminWatchId(_ id: String) -> Bool {
-        id.hasPrefix("garmin-") && id != "garmin-import" && !id.hasSuffix("-noop")
+        id.hasPrefix("garmin-") && id != "garmin-import" && id != "garmin-cloud" && !id.hasSuffix("-noop")
     }
 }
 

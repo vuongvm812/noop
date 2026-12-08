@@ -11,11 +11,11 @@ import WhoopProtocol
 public enum GarminWorkoutEffort {
 
     /// True for a workout row stored by the Garmin history sync: its source is the watch's registry id,
-    /// minted as "garmin-<uuid>". The Garmin export import ("garmin-import") is a different source and
-    /// carries no watch trace, so it is excluded. Kotlin twin: `GarminWorkoutEffort.isWatchSource`.
+    /// minted as "garmin-<uuid>". The Garmin export import ("garmin-import") and the Garmin Connect cloud
+    /// lane ("garmin-cloud") are different sources and carry no watch trace, so they are excluded. Kotlin twin: `GarminWorkoutEffort.isWatchSource`.
     public static func isWatchSource(_ source: String) -> Bool {
         let s = source.lowercased()
-        return s.hasPrefix("garmin-") && s != "garmin-import"
+        return s.hasPrefix("garmin-") && s != "garmin-import" && s != "garmin-cloud"
     }
 
     /// The watch-export import ids whose workouts carry the watch's own per-second heart rate under the id.

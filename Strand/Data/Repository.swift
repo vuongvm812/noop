@@ -3392,7 +3392,8 @@ final class Repository: ObservableObject {
         case .detected: return [source.hasSuffix("-noop") ? String(source.dropLast(5)) : source]
         // #50: a Garmin row's source IS the watch's device id, and the sync stored the activity's own
         // trace under it. Reading the worn strap instead charted and zoned another device's heart rate.
-        case .garmin: return [source]
+        // A Garmin Connect cloud row is a summary with no trace under its own id: read the worn strap.
+        case .garmin: return source == WorkoutSource.garminCloudSource ? importedIds : [source]
         default: return importedIds
         }
     }
@@ -3820,12 +3821,19 @@ final class Repository: ObservableObject {
     /// What the watch that recorded a workout reported about it (Training Effect, training load, intensity
     /// minutes), read from `deviceMetricSample` over [from, to] under the row's own source id, which is the
     /// watch's device id for a synced Garmin activity and `activity-file` for an imported FIT file. nil when
-    /// that source stored none. Kotlin twin: `AppViewModel.workoutWatchReference`.
+    /// that source stored none, then Garmin Connect cloud's Training Effect, which `GarminCloudSync` keeps
+    /// under its own id even when it enriched another source's row.
+    /// Kotlin twin: `AppViewModel.workoutWatchReference` (no cloud lane on Android).
     func workoutWatchReference(from: Int, to: Int, source: String) async -> WorkoutWatchReference? {
         guard to > from, !source.isEmpty, let store = await ensureStore() else { return nil }
         var samples: [DeviceMetricSample] = []
         for kind in WorkoutWatchReference.kinds {
-            samples += (try? await store.deviceMetricSamples(deviceId: source, kind: kind, from: from, to: to)) ?? []
+            var found = (try? await store.deviceMetricSamples(deviceId: source, kind: kind, from: from, to: to)) ?? []
+            if found.isEmpty {
+                found = (try? await store.deviceMetricSamples(deviceId: WorkoutSource.garminCloudSource,
+                                                              kind: kind, from: from, to: to)) ?? []
+            }
+            samples += found
         }
         return WorkoutWatchReference.summarize(samples)
     }

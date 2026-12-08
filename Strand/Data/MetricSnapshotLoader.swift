@@ -34,6 +34,7 @@ enum MetricSnapshotLoader {
         guard !days.isEmpty else { return out }
 
         // Stored series, source by source, the first value per day winning.
+        var exportVo2Days: Set<String> = []
         for item in MetricSnapshotCatalog.allItems() {
             guard let key = item.seriesKey else { continue }
             var byDay: [String: Double] = [:]
@@ -41,6 +42,7 @@ enum MetricSnapshotLoader {
                 let res = await repo.resolvedSeries(key: key, source: source, from: from, to: to)
                 for p in res.points where byDay[p.day] == nil && p.day >= from && p.day <= to {
                     byDay[p.day] = p.value
+                    if item.id == "vo2max" && p.source == garminImport { exportVo2Days.insert(p.day) }
                 }
             }
             if !byDay.isEmpty { out[item.id] = byDay }
@@ -95,6 +97,15 @@ enum MetricSnapshotLoader {
                                                  calendar: calendar) where !byDay.isEmpty {
                 // The watch fills days the stored series left open (VO2 max); its own ids are new.
                 for (day, v) in byDay where out[id]?[day] == nil { out[id, default: [:]][day] = v }
+            }
+        }
+
+        // VO2 max with Garmin Connect signed in: it fills open days and replaces the export's values (a paired
+        // watch still comes first). Apple and other sources' values stay.
+        if let cloudId = await IntelligenceEngine.garminCloudVo2SourceId(store: store) {
+            for p in await IntelligenceEngine.garminVo2maxPoints(store: store, watchId: watchId ?? cloudId, to: to)
+            where p.day >= from && (out["vo2max"]?[p.day] == nil || exportVo2Days.contains(p.day)) {
+                out["vo2max", default: [:]][p.day] = p.value
             }
         }
 
@@ -205,6 +216,7 @@ enum MetricSnapshotLoader {
         var ids = repo.importedReadIds
         for id in repo.computedReadIds where !ids.contains(id) { ids.append(id) }
         if let watchId, !ids.contains(watchId) { ids.append(watchId) }
+        ids.append(WorkoutSource.garminCloudSource)
         var rows: [WorkoutRow] = []
         // WorkoutRow carries no device id, so remember which id first held each row (ids are in
         // precedence order) to try that id's device samples first.
@@ -215,7 +227,7 @@ enum MetricSnapshotLoader {
             for r in got where owner[rowKey(r)] == nil { owner[rowKey(r)] = id }
             rows += got
         }
-        rows = Repository.dedupWorkoutsByNaturalKey(rows)
+        rows = dropMatchedCloudRows(Repository.dedupWorkoutsByNaturalKey(rows))
 
         var byDay: [String: [SnapshotWorkout]] = [:]
         for r in rows {
@@ -225,7 +237,8 @@ enum MetricSnapshotLoader {
                 distanceM: r.distanceM, zonesJSON: r.zonesJSON)
             // The workout's own device first, then the watch, then the imported ids.
             var sampleIds = owner[rowKey(r)].map { [$0] } ?? []
-            for id in (watchId.map { [$0] } ?? []) + repo.importedReadIds where !sampleIds.contains(id) { sampleIds.append(id) }
+            for id in (watchId.map { [$0] } ?? []) + repo.importedReadIds + [WorkoutSource.garminCloudSource]
+            where !sampleIds.contains(id) { sampleIds.append(id) }
             func samples(_ kind: DeviceMetricKind) async -> [Double] {
                 for id in sampleIds {
                     let s = (try? await store.deviceMetricSamples(deviceId: id, kind: kind, from: r.startTs,
@@ -283,6 +296,15 @@ enum MetricSnapshotLoader {
     }
 
     // MARK: - Helpers
+
+    /// `rows` without the Garmin Connect rows another source also records. Both stay stored until the next
+    /// cloud sync merges them, and must count once meanwhile.
+    static func dropMatchedCloudRows(_ rows: [WorkoutRow]) -> [WorkoutRow] {
+        let others = rows.filter { $0.source != WorkoutSource.garminCloudSource }
+        return rows.filter { row in
+            row.source != WorkoutSource.garminCloudSource || !others.contains { GarminCloudWriter.matches($0, row) }
+        }
+    }
 
     /// The Garmin export import's source id (`WearableExportImporter.Brand.garmin.sourceId`).
     private static let garminImport = "garmin-import"

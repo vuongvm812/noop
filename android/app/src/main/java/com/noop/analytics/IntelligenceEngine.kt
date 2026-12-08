@@ -3231,14 +3231,22 @@ object IntelligenceEngine {
     suspend fun garminWatchVo2max(repo: WhoopRepository, watchId: String, satKey: String): Double? =
         GarminScoringInputs.watchVo2max(garminVo2maxPoints(repo, watchId, satKey), satKey)
 
-    /** The Garmin VO₂max points on or before [to]: the watch's own, then the export's on the days the watch
-     *  has none ([GarminScoringInputs.vo2maxPoints]). Swift twin: `IntelligenceEngine.garminVo2maxPoints`. */
+    /** The Garmin VO₂max points on or before [to]: the watch's own, then Garmin Connect cloud's (written on
+     *  iOS/macOS only, so present here only after a restored backup), then the export's
+     *  ([GarminScoringInputs.vo2maxPoints]). Swift twin: `IntelligenceEngine.garminVo2maxPoints`. */
     internal suspend fun garminVo2maxPoints(repo: WhoopRepository, watchId: String, to: String): List<Pair<String, Double>> {
         val watch = repo.metricSeries(watchId, "vo2max", "0000-01-01", to).map { it.day to it.value }
         // The same brand's own export ("garmin-import"); a brand with no export importer reads nothing.
         val importId = (FusionSource.watchBrand(watchId)?.watchIdPrefix ?: "garmin") + "-import"
         val imported = repo.metricSeries(importId, "vo2max", "0000-01-01", to).map { it.day to it.value }
-        return GarminScoringInputs.vo2maxPoints(watch, imported)
+        // A Garmin cloud value never stands in for another brand's watch.
+        val cloud = if (importId == "garmin-import") {
+            repo.metricSeries("garmin-cloud", "vo2max", "0000-01-01", to).map { it.day to it.value }
+        } else {
+            emptyList()
+        }
+        // The same two-tier fold twice: cloud wins over the export, then the watch wins over both.
+        return GarminScoringInputs.vo2maxPoints(watch, GarminScoringInputs.vo2maxPoints(cloud, imported))
     }
 
     /** Writes the watch's VO₂max of every day before [beforeDay] the 28-day rule covers, tagged with the

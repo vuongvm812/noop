@@ -66,6 +66,26 @@ read-back, remote writes, or making app behaviour depend on endpoint availabilit
 scope. The feature stays Experimental until its Android background behaviour is proven quiet and
 reliable in real-world use.
 
+## Fork exception — Garmin Connect, read-only
+
+This fork's owner approved one further network lane, on iOS and macOS only: NOOP can sign in to the
+user's **own Garmin account** and copy their **workouts and VO₂ max** from Garmin Connect. It is a
+deliberate exception to "no account, no cloud dependency", and it holds only while all of these do:
+
+- **Opt-in.** Until the user signs in under Data Sources, no request is ever made. Nothing else in the app
+  depends on it.
+- **Read-only toward Garmin.** The client reads; it never uploads, edits or deletes anything at Garmin.
+  The only non-GET requests are the sign-in and token exchanges.
+- **No credential storage.** The password goes to Garmin once, at sign-in. Only session tokens are kept,
+  in the Keychain, on this device. Sign out deletes them; already imported data stays.
+- **Local authority.** Imported rows land in the on-device database under `garmin-cloud`. A workout that
+  another source already holds is only filled where it had nothing, never overwritten.
+- **No NOOP server.** The app talks to Garmin's hosts directly. One of the two token exchanges also fetches
+  the public OAuth consumer key from the `garth` project's bucket (`thegarth.s3.amazonaws.com`).
+
+It uses an **unofficial** interface that Garmin does not document or support. It needs a Garmin account,
+it can stop working without notice, and Garmin may rate-limit or block it.
+
 ## Proposing a scope change
 
 Scope changes are deliberate, not incidental. If you believe one of the out-of-scope areas should move,

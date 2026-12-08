@@ -105,6 +105,8 @@ struct DataSourcesView: View {
                 #if OURA_CLOUD_IMPORT
                 ouraCloudCard.staggeredAppear(index: 7)
                 #endif
+                GarminCloudCard(sync: model.garminCloudSync, syncNow: { await model.syncGarminCloud() })
+                    .staggeredAppear(index: 7)
                 broadcastHrCard.staggeredAppear(index: 8)
                 liveCard.staggeredAppear(index: 9)
             }

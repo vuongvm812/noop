@@ -194,6 +194,16 @@ no Swift twin yet. See [docs/HUAWEI.md](docs/HUAWEI.md).
   a simulated band only, and every value remains an unvalidated candidate until checked on a real band.
   Honor PAKE / STS framing is not implemented.
 
+## Garmin Connect cloud client
+`Packages/GarminCloud` is a native Swift implementation written from protocol facts (hosts, endpoints,
+parameter and field names, the sign-in page sequence) learned from these open-source clients. No code is
+copied.
+- **`bes-dev/garmy`** (Apache-2.0) — the sign-in widget flow, MFA step and activity fields.
+- **`matin/garth`** (MIT) — the OAuth1 preauthorized and OAuth2 exchanges, refresh, and where the OAuth
+  consumer key is published (fetched at run time, not shipped).
+- **`cyberjunky/python-garminconnect`** (MIT) — the current DI OAuth2 token exchange and refresh, the
+  e-mail/SMS code request, and the daily VO₂ max endpoint.
+
 ## Other
 - **GRDB.swift** (`groue/GRDB.swift`) — SQLite persistence (via Swift Package Manager).
 - **MarkdownUI** (`gonzalezreal/swift-markdown-ui`) — renders the AI Coach's Markdown

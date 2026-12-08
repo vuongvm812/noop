@@ -1023,7 +1023,7 @@ struct TodayView: View {
         case Repository.healthConnectSource: return "Health Connect"
         case "oura-import", "oura-api": return "Oura"
         case "fitbit-import": return "Fitbit"
-        case "garmin-import": return "Garmin"
+        case "garmin-import", "garmin-cloud": return "Garmin"
         case "xiaomi-band": return "Mi Band"
         case Repository.activityFileSource: return String(localized: "Workout files")
         default: break

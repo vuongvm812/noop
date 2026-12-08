@@ -106,7 +106,8 @@ final class DeviceBrandCatalogTests: XCTestCase {
     func testWatchSpecForDeviceId() {
         XCTAssertEqual(DeviceBrandCatalog.watchSpec(forDeviceId: "garmin-AA:BB")?.brand, "Garmin")
         XCTAssertEqual(DeviceBrandCatalog.watchSpec(forDeviceId: "huawei-AA:BB:CC:00:11:22")?.brand, "Huawei")
-        for id in ["garmin-import", "huawei-import", "garmin-x-noop", "huawei-x-noop", "garmin", "huawei",
+        XCTAssertNil(DeviceBrandCatalog.watchSpec(forSource: "garmin-cloud"))
+        for id in ["garmin-import", "garmin-cloud", "huawei-import", "garmin-x-noop", "huawei-x-noop", "garmin", "huawei",
                    "my-whoop", "oura-1", "huami-1", "strap-1", ""] {
             XCTAssertNil(DeviceBrandCatalog.watchSpec(forDeviceId: id), id)
         }

@@ -55,6 +55,7 @@ jobs:
           - OuraProtocol
           - PolarProtocol
           - GarminProtocol
+          - GarminCloud
           - WhoopStore
           - StrandAnalytics
           - StrandImport
