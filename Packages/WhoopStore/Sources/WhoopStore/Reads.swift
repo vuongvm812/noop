@@ -959,7 +959,8 @@ extension WhoopStore {
     /// A reading is the run of `ecgWaveformSample` records ending at the newest one in which no two
     /// neighbouring record seconds are more than `maxGapSeconds` apart; the strap banks one or two records
     /// a second while it records. Only timestamps are read, never the waveform blobs (#752).
-    public func lastEcgCapture(deviceId: String, maxGapSeconds: Int = 10) async throws -> EcgCaptureSummary? {
+    public func lastEcgCapture(deviceId: String, maxGapSeconds: Int = EcgCaptureAssembler.maxGapSeconds)
+        async throws -> EcgCaptureSummary? {
         try syncRead { db in
             let cursor = try Int.fetchCursor(db, sql: """
                 SELECT ts FROM ecgWaveformSample WHERE deviceId = ? ORDER BY ts DESC
@@ -967,7 +968,8 @@ extension WhoopStore {
             guard let newest = try cursor.next() else { return nil }
             var oldest = newest
             var count = 1
-            while let ts = try cursor.next(), oldest - ts <= maxGapSeconds {
+            while let ts = try cursor.next(),
+                  EcgCaptureAssembler.sameCapture(earlierTs: ts, laterTs: oldest, maxGapSeconds: maxGapSeconds) {
                 oldest = ts
                 count += 1
             }

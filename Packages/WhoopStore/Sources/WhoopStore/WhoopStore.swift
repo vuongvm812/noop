@@ -9,7 +9,7 @@ public enum WhoopStoreInfo {
     /// export records the platform's schema version (a platform-scoped indicator — Android reports its Room
     /// version independently; the two numbering schemes are not expected to match). Pinned to the migrator
     /// by `UserDataStoreTests`.
-    public static let schemaVersion = 51
+    public static let schemaVersion = 52
 
     /// Identifier of the newest registered GRDB migration: the schema identity a backup manifest records.
     public static var schemaId: String { WhoopStore.makeMigrator().migrations.last ?? "" }

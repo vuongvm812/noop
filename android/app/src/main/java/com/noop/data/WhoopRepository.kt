@@ -2,6 +2,7 @@ package com.noop.data
 
 import android.content.Context
 import androidx.room.withTransaction
+import com.noop.analytics.EcgRateCalibrator
 import com.noop.analytics.WeightLog
 import com.noop.protocol.DroppedRtcEvent
 import com.noop.protocol.RrSourceChannel
@@ -541,7 +542,43 @@ class WhoopRepository(
     private val transactor: Transactor = object : Transactor {
         override suspend fun <R> run(block: suspend () -> R): R = block()
     },
-) {
+) : EcgCaptureStore {
+
+    override suspend fun ecgRecordTimestamps(deviceId: String): List<Long> = dao.ecgRecordTimestamps(deviceId)
+
+    override suspend fun ecgCaptures(deviceId: String, limit: Int): List<EcgCaptureEntity> =
+        dao.ecgCaptures(deviceId, limit)
+
+    override suspend fun ecgWaveformRecords(deviceId: String, from: Long, to: Long): List<EcgWaveformSampleEntity> =
+        dao.ecgCaptureRecords(deviceId, from, to)
+
+    override suspend fun ecgReferenceRr(deviceId: String, from: Long, to: Long): List<Double> {
+        var best: List<Int> = emptyList()
+        var bestCount = -1
+        for (channel in listOf(RrSourceChannel.WHOOP5_STANDARD, RrSourceChannel.WHOOP5_HISTORICAL)) {
+            val rr = dao.ecgReferenceRr(deviceId, from, to, channel.code)
+            val plausible = rr.count { it in 270..2000 }
+            if (plausible > bestCount) {
+                best = rr
+                bestCount = plausible
+            }
+            if (plausible >= EcgRateCalibrator.MIN_RR_BEATS) break
+        }
+        return best.map { it.toDouble() }
+    }
+
+    override suspend fun saveDerivedEcgCapture(
+        fresh: EcgCaptureEntity,
+        replacingStartTs: List<Long>,
+    ): Boolean = transactor.run {
+        val replaced = dao.ecgCapturesAt(fresh.deviceId, replacingStartTs + fresh.startTs)
+        val row = EcgCaptureEntity.derived(fresh, replaced) ?: return@run false
+        for (old in replaced) {
+            if (old.startTs != row.startTs) dao.deleteEcgCapture(row.deviceId, old.startTs)
+        }
+        dao.upsertEcgCapture(row)
+        true
+    }
 
     /** Transaction boundary injected so repository writes remain testable without a Room runtime. */
     interface Transactor {

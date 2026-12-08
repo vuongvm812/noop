@@ -26,7 +26,7 @@ final class SleepMotionStateTests: XCTestCase {
     }
 
     func testSchemaVersionBumpedTo18() {
-        XCTAssertEqual(WhoopStoreInfo.schemaVersion, 51)
+        XCTAssertEqual(WhoopStoreInfo.schemaVersion, 52)
     }
 
     // MARK: motionJSON

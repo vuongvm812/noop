@@ -2893,6 +2893,214 @@
       "identity_sha256": "1fe7cbb5fa770533a1e6e8e25029417a98fe7049a6ff184bda382777703ef393",
       "issue": "vuongvm812/noop#146",
       "reason": "The manifest writer gained the schema identity on both platforms, so the pair is re-registered with the new signature."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "identity": "swift\u0000Packages/StrandAnalytics/Sources/StrandAnalytics/EcgBeatDetector.swift::empty",
+      "identity_sha256": "081cea61acb72ddff58cf9d0113d8d6b44505027724c3e3c3711198b0329462d",
+      "platform": "swift",
+      "rationale": "EcgBeats.empty: the Kotlin twin EcgBeats.EMPTY is a plain val because a data class instance cannot be a const val, which is the only Kotlin form the constant scanner reads."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "identity": "swift\u0000Packages/StrandAnalytics/Sources/StrandAnalytics/EcgCaptureAnalysis.swift::empty",
+      "identity_sha256": "fae38850d4947e083e968008e26c65d12842126c5e6ca925fd018123224af17e",
+      "platform": "swift",
+      "rationale": "EcgLiveSnapshot.empty belongs to the live capture quality view, which only the Apple app has; Android has no live ECG UI and therefore no EcgLiveSnapshot."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "identity": "swift\u0000Packages/StrandAnalytics/Sources/StrandAnalytics/EcgCaptureAnalyzer.swift::queue",
+      "identity_sha256": "028f7212629a3d0c323685210fa0872ed9aa97c9ae53f72ade82e50694195c59",
+      "platform": "swift",
+      "rationale": "Swift serialises refresh passes through a private actor queue; Kotlin does the same with a coroutine Mutex (refreshLock), which is not a const val."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "identity": "swift\u0000Packages/StrandAnalytics/Sources/StrandAnalytics/EcgCaptureAnalyzer.swift::retryStatuses",
+      "identity_sha256": "3cbc741162d01631165e30716ba8170e339148b33633346c815a6d7f9c837460",
+      "platform": "swift",
+      "rationale": "The Kotlin twin RETRYABLE holds the same three statuses, but a Set cannot be a const val, which is the only Kotlin form the constant scanner reads."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/EcgCaptureStore.swift::databaseTableName",
+      "identity_sha256": "2157cdd47c454aec89e967e3fa69cfb4c82dcc7e6be44e5b15223c7fd62fedec",
+      "platform": "swift",
+      "rationale": "GRDB PersistableRecord requirement naming the table; Room states it in the @Entity annotation on EcgCaptureEntity instead of a constant."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/StrandAnalytics/Sources/StrandAnalytics/EcgCaptureAnalysis.swift::of/1#1",
+      "identity_sha256": "e290b5e38e346aed362c837cc960d37c8ec6b3f0ab616072d065fe9b466f0a4b",
+      "platform": "swift",
+      "rationale": "EcgLiveSnapshot.of feeds the live capture quality view in the Apple app; Android has no live ECG UI, so a Kotlin copy would have no production caller."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/StrandAnalytics/Sources/StrandAnalytics/EcgCaptureAnalyzer.swift::load/2#1",
+      "identity_sha256": "fc9efda75440b5f545f790516d0c5ac962712c40fcef410da297ae11873ab85f",
+      "platform": "swift",
+      "rationale": "Loads one stored capture for the Apple capture detail waveform view; Android has no capture viewer, so a Kotlin copy would have no production caller."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/StrandAnalytics/Sources/StrandAnalytics/EcgCaptureAnalyzer.swift::runSerialized/1#1",
+      "identity_sha256": "df909ef77fcd92ccc365762fa37aa0f177610d0f5c3d4daf492f2ca9b95285ba",
+      "platform": "swift",
+      "rationale": "Private actor helper that runs refresh passes one at a time because actors are re-entrant; Kotlin gets the same guarantee from Mutex.withLock in the standard library."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/StrandAnalytics/Sources/StrandAnalytics/EcgQuality.swift::coaching/2#1",
+      "identity_sha256": "a303f9814cd2a3647ae0f69442982a69e0355b1e92ec6bbd748d0201a9694209",
+      "platform": "swift",
+      "rationale": "Wearer coaching shown only by the Apple live capture view; Android has no live ECG UI, so a Kotlin copy would have no production caller."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/DeviceRegistryDao.kt::deleteEcgCaptureFor/1#1",
+      "identity_sha256": "7fc28f27d69349a0d3c844756e4e1afd4976494cadd7ae5458e4a60bdb8f186f",
+      "platform": "kotlin",
+      "rationale": "Room needs one annotated query per table for device deletion and re-keying; Swift covers ecgCapture through the DeviceRegistryStore table list, so it declares no matching function."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/DeviceRegistryDao.kt::reKeyEcgCapture/2#1",
+      "identity_sha256": "6988c6bfff5e56ddf8292a14034f60cfffa2e7fadcf3d1cfd050686891217b71",
+      "platform": "kotlin",
+      "rationale": "Room needs one annotated query per table for device deletion and re-keying; Swift covers ecgCapture through the DeviceRegistryStore table list, so it declares no matching function."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/EcgCapture.kt::ecgCaptures/2#1",
+      "identity_sha256": "e42db2d1e28e69be5b731fce05aac4065de252823a18827ab2bd19bc4b4cd2a9",
+      "platform": "kotlin",
+      "rationale": "Kotlin-only test seam: the EcgCaptureStore interface lets the analyzer run on a JVM fake; its WhoopRepository implementation is paired with the Swift WhoopStore method, which needs no interface."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/EcgCapture.kt::ecgRecordTimestamps/1#1",
+      "identity_sha256": "26f0c0d89192e8eacd2c18e44a149fc28514d61707874ff88a8b0e15596a046f",
+      "platform": "kotlin",
+      "rationale": "Kotlin-only test seam: the EcgCaptureStore interface lets the analyzer run on a JVM fake; its WhoopRepository implementation is paired with the Swift WhoopStore method, which needs no interface."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/EcgCapture.kt::ecgReferenceRr/3#1",
+      "identity_sha256": "fde1143153e6e52a79f6307c9d5527c59eca2430d689fc5cd9643fcf08c95a7e",
+      "platform": "kotlin",
+      "rationale": "Kotlin-only test seam: the EcgCaptureStore interface lets the analyzer run on a JVM fake; its WhoopRepository implementation is paired with the Swift WhoopStore method, which needs no interface."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/EcgCapture.kt::ecgWaveformRecords/3#1",
+      "identity_sha256": "5188f5eb422481179623e05d6090c544172192bc71eed22d9889edf37cbecf7f",
+      "platform": "kotlin",
+      "rationale": "Kotlin-only test seam: the EcgCaptureStore interface lets the analyzer run on a JVM fake; its WhoopRepository implementation is paired with the Swift WhoopStore method, which needs no interface."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/EcgCapture.kt::saveDerivedEcgCapture/2#1",
+      "identity_sha256": "5099825a32cfe1d9c6b91115d9862070575c9a33cf6733ed0ad7b26db53c3177",
+      "platform": "kotlin",
+      "rationale": "Kotlin-only test seam: the EcgCaptureStore interface lets the analyzer run on a JVM fake; its WhoopRepository implementation is paired with the Swift WhoopStore method, which needs no interface."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/WhoopDao.kt::deleteEcgCapture/2#1",
+      "identity_sha256": "a1c9b4277cf6dcedaef2b913648f6c5c34985620b3193f4188f28fc3d68a1dd3",
+      "platform": "kotlin",
+      "rationale": "Room DAO query behind a WhoopRepository ECG capture method; Swift writes the same SQL inline in the WhoopStore method that is paired with the repository, so there is no separate declaration to pair."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/WhoopDao.kt::ecgCaptureRecords/3#1",
+      "identity_sha256": "51c87890fa17a438b7873641b8fa07a81d5265b3a0fcddc81fbe621641b7744b",
+      "platform": "kotlin",
+      "rationale": "Room DAO query behind a WhoopRepository ECG capture method; Swift writes the same SQL inline in the WhoopStore method that is paired with the repository, so there is no separate declaration to pair."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/WhoopDao.kt::ecgCaptures/2#1",
+      "identity_sha256": "5982f321bd0c3867be6ad2c8fca85b8fcc1b8df26c660d36b0e071d397267bb9",
+      "platform": "kotlin",
+      "rationale": "Room DAO query behind a WhoopRepository ECG capture method; Swift writes the same SQL inline in the WhoopStore method that is paired with the repository, so there is no separate declaration to pair."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/WhoopDao.kt::ecgCapturesAt/2#1",
+      "identity_sha256": "bec4ef600813bd0288ac5e0d995bc934c0518fcec57b85435b89982a431536dd",
+      "platform": "kotlin",
+      "rationale": "Room DAO query behind a WhoopRepository ECG capture method; Swift writes the same SQL inline in the WhoopStore method that is paired with the repository, so there is no separate declaration to pair."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/WhoopDao.kt::ecgRecordTimestamps/1#1",
+      "identity_sha256": "2cd06f9c305b0977fb1b7a4eae81218b86ada67f801649b3b89e2c169096e455",
+      "platform": "kotlin",
+      "rationale": "Room DAO query behind a WhoopRepository ECG capture method; Swift writes the same SQL inline in the WhoopStore method that is paired with the repository, so there is no separate declaration to pair."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/WhoopDao.kt::ecgReferenceRr/4#1",
+      "identity_sha256": "87b06aeb5ae8dca077c3453ea6f28b1f3540459c193c7a5686446b8312ff9db8",
+      "platform": "kotlin",
+      "rationale": "Room DAO query behind a WhoopRepository ECG capture method; Swift writes the same SQL inline in the WhoopStore method that is paired with the repository, so there is no separate declaration to pair."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/WhoopDao.kt::upsertEcgCapture/1#1",
+      "identity_sha256": "c9a54a805f69cb54bb61fe3a83d403c42b9de58f081e391fcfa95d08b36a298c",
+      "platform": "kotlin",
+      "rationale": "Room DAO query behind a WhoopRepository ECG capture method; Swift writes the same SQL inline in the WhoopStore method that is paired with the repository, so there is no separate declaration to pair."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/protocol/Whoop5EcgCapture.kt::of/1#1",
+      "identity_sha256": "65f22731d23eeada854227f4d1b9173c273c52d5c5437e9f8e23f650deb894a3",
+      "platform": "kotlin",
+      "rationale": "EcgRecord.of builds the record from a decoded R16 or R17; the Swift twins are EcgRecord initializers, which the function scanner does not read."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/protocol/Whoop5EcgCapture.kt::of/1#2",
+      "identity_sha256": "42c721a59e72c59af0ee091f0400493ca304fc833a08e5611366062015d6cdfe",
+      "platform": "kotlin",
+      "rationale": "EcgRecord.of builds the record from a decoded R16 or R17; the Swift twins are EcgRecord initializers, which the function scanner does not read."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/WhoopDatabase.kt::migrate/1#44",
+      "identity_sha256": "df1cae3a8eada8b923bfbde744db6af7eeb810902e0707bdd578c86dd49d108e",
+      "platform": "kotlin",
+      "rationale": "Room Migration override for 45 to 46; the Swift twin v52-ecg-capture is a GRDB registerMigration closure rather than a function."
     }
   ]
 }

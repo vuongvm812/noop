@@ -82,6 +82,7 @@ class SourceCoordinatorAdoptionTest {
         override suspend fun deletePpgHrFor(deviceId: String) {}
         override suspend fun deletePpgWaveformFor(deviceId: String) {}
         override suspend fun deleteEcgWaveformFor(deviceId: String) {}
+        override suspend fun deleteEcgCaptureFor(deviceId: String) {}
         override suspend fun deleteDeviceMetricFor(deviceId: String) {}
         override suspend fun deleteGarminSyncedFilesFor(deviceId: String) {}
         override suspend fun deleteGarminActivityPeaksFor(deviceId: String) {}
@@ -124,6 +125,7 @@ class SourceCoordinatorAdoptionTest {
         override suspend fun reKeyPpgHr(from: String, to: String) {}
         override suspend fun reKeyPpgWaveform(from: String, to: String) {}
         override suspend fun reKeyEcgWaveform(from: String, to: String) {}
+        override suspend fun reKeyEcgCapture(from: String, to: String) {}
         override suspend fun reKeyDeviceMetric(from: String, to: String) {}
         override suspend fun reKeyGarminSyncedFiles(from: String, to: String) {}
         override suspend fun reKeyGarminActivityPeaks(from: String, to: String) {}

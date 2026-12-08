@@ -16,7 +16,7 @@ final class MetricsCacheTests: XCTestCase {
     }
 
     func testSchemaVersionBumped() {
-        XCTAssertEqual(WhoopStoreInfo.schemaVersion, 51)
+        XCTAssertEqual(WhoopStoreInfo.schemaVersion, 52)
     }
 
     // MARK: - sleep sessions

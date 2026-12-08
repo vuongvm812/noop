@@ -26,6 +26,7 @@ reading a record. Multi-byte fields are little-endian unless explicitly stated.
 - [R16 raw waveform and lead diagnostics](#r16-raw-waveform-and-lead-diagnostics)
 - [Startup, settling and interpretation](#startup-settling-and-interpretation)
 - [Front-end application and calibration boundary](#front-end-application-and-calibration-boundary)
+- [Measuring the sample rate in the application](#measuring-the-sample-rate-in-the-application)
 - [Decoder and session requirements](#decoder-and-session-requirements)
 - [Constructed parser checks](#constructed-parser-checks)
 
@@ -312,6 +313,39 @@ The numerical divider, FIFO count and one-in-five filtered selection do not
 establish absolute sample frequency or voltage scale. FIFO items can have
 different tags; an item count is not necessarily an ECG-only sample count. Use
 sample index and native amplitude unless a matching calibration is available.
+
+## Measuring the sample rate in the application
+
+The sample rate is **not established** by anything above. NOOP therefore
+estimates it per capture and treats the result as a measurement of that capture,
+not as a protocol constant. Method (`EcgRateCalibrator`, Swift and Kotlin):
+
+1. **Record clock.** Records are put in timestamp order and split wherever the
+   sequence step differs from the capture's usual one or the clock jumps by more
+   than five seconds. The estimate is the samples between record starts divided
+   by the elapsed record clock, reading the second timestamp word as 1/32768 s
+   (itself an assumption). A clock that strays more than 0.5 s on average from
+   that line is refused as irregular. When no record-clock rate can be measured,
+   usable seconds are 0.
+2. **Independent heart rate.** R peaks are found at the estimated rate and their
+   median interval is compared with the HR byte at offset 27 and with the R-R
+   intervals the strap reported over the same window through the standard
+   heart-rate profile (falling back to the WHOOP 5 history channel).
+3. **Acceptance.** At least one reference must exist, two references must agree
+   with each other, and the waveform must agree with each of them, all within
+   10 %. Otherwise the capture is *uncalibrated*: no sample rate is stored and no
+   time-based quantity is derived from it.
+
+This check bounds the rate to about the tolerance. It cannot detect an error
+smaller than that, and it says nothing about volts per count. R16 is the only
+stored layout; the same estimator runs over live R17 records for the on-screen
+beat count, which is provisional because no cross-check has run yet. No real
+capture has been analysed with it at the time of writing.
+
+Observed on one WHOOP MG (two readings, 807 R16 records): one record per second with 500 samples, which
+the clock measures as about 500 Hz; each reading opens with two empty records and one half-filled one, so
+those are left out of the rate measurement; and without electrode contact the samples swing between
+±126,976, below the 18-bit limit. One device is not a specification: the rate is still measured per capture.
 
 ## Decoder and session requirements
 

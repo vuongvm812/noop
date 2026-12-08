@@ -98,6 +98,7 @@ class DeviceRegistryTest {
         override suspend fun deletePpgHrFor(deviceId: String) { deletedTables += "ppgHrSample" to deviceId }
         override suspend fun deletePpgWaveformFor(deviceId: String) { deletedTables += "ppgWaveformSample" to deviceId }
         override suspend fun deleteEcgWaveformFor(deviceId: String) { deletedTables += "ecgWaveformSample" to deviceId }
+        override suspend fun deleteEcgCaptureFor(deviceId: String) { deletedTables += "ecgCapture" to deviceId }
         override suspend fun deleteDeviceMetricFor(deviceId: String) { deletedTables += "deviceMetricSample" to deviceId }
         override suspend fun deleteGarminSyncedFilesFor(deviceId: String) { deletedTables += "garminSyncedFile" to deviceId }
         override suspend fun deleteGarminActivityPeaksFor(deviceId: String) { deletedTables += "garminActivityPeak" to deviceId }
@@ -145,6 +146,7 @@ class DeviceRegistryTest {
         override suspend fun reKeyPpgHr(from: String, to: String) {}
         override suspend fun reKeyPpgWaveform(from: String, to: String) {}
         override suspend fun reKeyEcgWaveform(from: String, to: String) {}
+        override suspend fun reKeyEcgCapture(from: String, to: String) {}
         override suspend fun reKeyDeviceMetric(from: String, to: String) {}
         override suspend fun reKeyGarminSyncedFiles(from: String, to: String) {}
         override suspend fun reKeyGarminActivityPeaks(from: String, to: String) {}
@@ -352,7 +354,7 @@ class DeviceRegistryTest {
         // were missing, leaving raw sleep-state, lab markers, live sessions and dismissed markers behind.
         val expectedTables = setOf(
             "hrSample", "rrInterval", "spo2Sample", "skinTempSample", "respSample", "gravitySample",
-            "stepSample", "ppgHrSample", "ppgWaveformSample", "ecgWaveformSample",
+            "stepSample", "ppgHrSample", "ppgWaveformSample", "ecgWaveformSample", "ecgCapture",
             "deviceMetricSample", "garminSyncedFile", "garminActivityPeak", "v18AuxSample",
             "event", "battery", "dailyMetric", "sleepSession",
             "journal", "workout", "appleDaily", "metricSeries", "dayOwnership",

@@ -1,0 +1,85 @@
+package com.noop.analytics
+
+import com.noop.data.EcgCaptureEntity
+import com.noop.data.EcgCaptureStore
+import com.noop.protocol.EcgCaptureAssembler
+import com.noop.protocol.EcgRecord
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/**
+ * Keeps `ecgCapture` in step with the banked records. Idempotent: an unchanged, settled capture is not read
+ * again, and an unchanged result is not rewritten. Swift twin: `EcgCaptureAnalyzer`.
+ */
+object EcgCaptureAnalyzer {
+    /** An uncalibrated capture is retried this long, while its reference R-R may still be arriving. */
+    const val RETRY_SECONDS = 7L * 86_400L
+    /** Only this many stored records of one capture are decoded and analysed. */
+    const val MAX_RECORDS = 600
+    /** Statuses that later reference data can change. */
+    private val RETRYABLE = setOf(
+        EcgRateStatus.NO_REFERENCE.wire,
+        EcgRateStatus.REFERENCES_DISAGREE.wire,
+        EcgRateStatus.BEATS_DISAGREE.wire,
+    )
+    private val refreshLock = Mutex()
+    private const val RR_LEAD_SECONDS = 2L
+    private const val RR_TAIL_SECONDS = 3L
+
+    /** Returns how many capture rows were written. One pass runs at a time. */
+    suspend fun refresh(
+        store: EcgCaptureStore,
+        deviceId: String,
+        now: Long = System.currentTimeMillis() / 1000L,
+    ): Int = refreshLock.withLock { refreshNow(store, deviceId, now) }
+
+    private suspend fun refreshNow(store: EcgCaptureStore, deviceId: String, now: Long): Int {
+        val timestamps = store.ecgRecordTimestamps(deviceId)
+        if (timestamps.isEmpty()) return 0
+        val existing = store.ecgCaptures(deviceId, timestamps.size + 1_000)
+        var written = 0
+        for (group in EcgCaptureAssembler.groups(timestamps)) {
+            val start = timestamps[group.first]
+            val end = timestamps[group.last]
+            val count = group.last - group.first + 1
+            val overlapping = existing.filter { it.startTs <= end && it.endTs >= start }
+            val same = overlapping.firstOrNull { it.startTs == start }
+            if (same != null && overlapping.size == 1 && same.endTs == end && same.recordCount == count &&
+                same.analysisVersion == EcgCaptureAnalysis.ANALYSIS_VERSION &&
+                (same.sampleRateHz != null || same.rateStatus !in RETRYABLE || now - end > RETRY_SECONDS)
+            ) {
+                continue
+            }
+            // Retention has eaten the front of this reading: the stored row describes more than is left.
+            if (overlapping.any { it.startTs < start && it.recordCount > count }) continue
+
+            val records = records(store, deviceId, start, end)
+            if (records.isEmpty()) continue
+            val rr = store.ecgReferenceRr(deviceId, start - RR_LEAD_SECONDS, end + RR_TAIL_SECONDS)
+            val analysis = EcgCaptureAnalysis.analyze(records, rr)
+            val row = row(deviceId, start, end, count, analysis)
+            if (store.saveDerivedEcgCapture(row, overlapping.map { it.startTs })) written += 1
+        }
+        return written
+    }
+
+    /** Swift twin: `EcgCaptureAnalyzer.records`. */
+    private suspend fun records(store: EcgCaptureStore, deviceId: String, from: Long, to: Long): List<EcgRecord> =
+        store.ecgWaveformRecords(deviceId, from, to)
+            .take(MAX_RECORDS)
+            .mapNotNull { EcgRecord.fromStoredR16(it.record) }
+
+    fun row(
+        deviceId: String,
+        startTs: Long,
+        endTs: Long,
+        recordCount: Int,
+        analysis: EcgCaptureAnalysis,
+    ) = EcgCaptureEntity(
+        deviceId = deviceId, startTs = startTs, endTs = endTs, recordCount = recordCount,
+        sampleCount = analysis.samples.size, sampleRateHz = analysis.calibration.rateHz,
+        rateConfidence = analysis.calibration.confidence, rateStatus = analysis.calibration.status.wire,
+        quality = analysis.quality, usableSeconds = analysis.usableSeconds, beatCount = analysis.beatCount,
+        meanHr = analysis.meanHr, analysisVersion = EcgCaptureAnalysis.ANALYSIS_VERSION,
+    )
+}
