@@ -27,6 +27,8 @@ final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate {
     var onDailySummaryTapped: ((String?) -> Void)?
     /// #91: tapping the weekly summary opens Trends (set by each app shell to its NavRouter).
     var onWeeklySummaryTapped: (() -> Void)?
+    /// Tapping an ECG rhythm alert opens that capture (device id, start second).
+    var onEcgRhythmTapped: ((String, Int) -> Void)?
 
     func userNotificationCenter(
         _ center: UNUserNotificationCenter,
@@ -54,6 +56,12 @@ final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate {
             if let day, let open = onDailySummaryTapped { open(day) } else { onCoachBriefTapped?() }
         } else if category == WeeklySummaryNotifier.categoryId {
             onWeeklySummaryTapped?()
+        } else if category == EcgRhythmNotifier.categoryId {
+            let info = response.notification.request.content.userInfo
+            if let device = info[EcgRhythmNotifier.deviceKey] as? String,
+               let start = info[EcgRhythmNotifier.startKey] as? Int {
+                onEcgRhythmTapped?(device, start)
+            }
         }
         completionHandler()
     }

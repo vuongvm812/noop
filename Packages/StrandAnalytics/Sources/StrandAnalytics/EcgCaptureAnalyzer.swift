@@ -31,6 +31,19 @@ public enum EcgCaptureAnalyzer {
         try await queue.runSerialized({ try await refreshNow(store: store, deviceId: deviceId, now: now) })
     }
 
+    /// `refresh`, then the rhythm pass. Only for a wearer who has accepted the rhythm consent: without it
+    /// no rhythm result is computed.
+    /// Kotlin twin: `EcgCaptureAnalyzer.refreshWithRhythm`.
+    @discardableResult
+    public static func refreshWithRhythm(store: WhoopStore, deviceId: String,
+                                         now: Int = Int(Date().timeIntervalSince1970)) async throws -> Int {
+        try await queue.runSerialized({
+            let written = try await refreshNow(store: store, deviceId: deviceId, now: now)
+            try await EcgRhythmPass.run(store: store, deviceId: deviceId)
+            return written
+        })
+    }
+
     /// Kotlin twin: `EcgCaptureAnalyzer.refreshNow`.
     private static func refreshNow(store: WhoopStore, deviceId: String, now: Int) async throws -> Int {
         let timestamps = try await store.ecgRecordTimestamps(deviceId: deviceId)

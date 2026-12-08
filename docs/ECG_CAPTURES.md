@@ -20,7 +20,7 @@ What NOOP derives from the MG ECG records it banks. Wire layout and the limits o
 | `pttMeanMs`, `pttSdMs` | Pulse arrival time and its beat-to-beat spread; NULL when not measured. |
 | `prMs`, `qrsMs`, `qtMs`, `qtcMs` | Intervals of the averaged beat; `qtcMs` uses Fridericia. NULL when not measured. |
 | `pWaveScore` | 0 to 1 presence of a repeating P wave; NULL when there is no averaged beat. |
-| `rhythmClass`, `rhythmConfidence`, `rhythmAlertedAt`, `rhythmModelVersion` | Reserved for rhythm screening. |
+| `rhythmClass`, `rhythmConfidence`, `rhythmAlertedAt`, `rhythmModelVersion` | Written by the [rhythm check](#rhythm-check); NULL until it has run. |
 | `analysisVersion` | Version of the capture pass that wrote the row, now 3. A row from an older version is derived again on the next refresh, if its records are still banked. |
 
 Beats are only looked for in stretches of usable records, in calibration as well as in the stored result.
@@ -134,3 +134,77 @@ sensor or the strap's clocks. BIDMC was not usable: its ECG and PPG channels are
 
 QT Database, AF Database and Normal Sinus Rhythm Database are published under the Open Data Commons
 Attribution License v1.0; the Pulse Transit Time dataset under the Open Database License v1.0.
+
+## Rhythm check
+
+A fork-only, opt-in AFib-style classification of each capture ([boundary](SCOPE.md#fork-exception--afib-style-ecg-rhythm-check)).
+Not validated on the strap, not a medical device and not a diagnosis.
+
+**When it runs.** As the last step of `EcgCaptureAnalyzer.refreshWithRhythm`, which a caller uses instead of
+`refresh` only with the wearer's consent. `EcgRhythmPass` scores each capture whose `rhythmModelVersion` is
+not the current one and writes `rhythmClass`, `rhythmConfidence` and `rhythmModelVersion`. A basis change
+clears them (see above) and the capture is scored again.
+
+**Method** (`EcgRhythmClassifier`, Kotlin twin byte-identical):
+
+1. `unreadable` unless the capture is calibrated and has at least 30 s of usable signal, no more than 10%
+   of intervals fall outside 270 to 2000 ms, and 20 or more intervals remain.
+2. Premature beats are removed: one to three intervals off the local rhythm, at least one early, with the
+   rhythm back after them (and before them, except at an edge of a stretch, where only one side exists). No
+   difference is taken across the cut, or across a gap in usable signal.
+3. Features: normalised RMSSD, coefficient of sample entropy, turning-point ratio, Poincaré SD1/SD2,
+   successive-difference histogram entropy, a two/three-beat pattern ratio and the removed share. The fitted
+   weight of the pattern ratio is zero; it is used only by the patterned-rhythm rule in step 4.
+4. A logistic model gives the AFib probability: `possibleAfib` at 0.7 or more, `sinus` at 0.3 or less,
+   else `inconclusive`. Also `inconclusive` below 40 or above 150 bpm. Without an AFib call it is also
+   `inconclusive` (reason `ectopy`) with over 25% of beats removed, or for a patterned rhythm such as
+   bigeminy: normalised RMSSD of 0.12 or more with a pattern ratio of 0.5 or less. Neither rule creates or
+   removes an AFib call.
+5. When the capture has a [`pWaveScore`](#pwavescore), a score of 0.8 or more turns an AFib call into
+   `inconclusive`. It never creates one. The level is set above the 0.35 that separates sinus from AF,
+   because every veto of a true AF reading is a miss; see the trade-off under Validation.
+
+`rhythmModelVersion` is `rr-1`, or `rr-1+p` when the P-wave score was an input.
+
+Revoking consent stops new results and hides the stored ones; it does not delete them.
+
+**Notification.** `possibleAfib` with confidence 0.9 or more, once per capture (`rhythmAlertedAt`), for a
+reading no older than seven days. A post the system rejects gives the claim back. The list and Today card
+label a reading without the pattern "cannot rule out AFib" and show no confidence for it. Apple only.
+
+**Android** has the classifier, the writer and the hook. It has no consent screen, capture viewer or
+notification, so nothing records the consent and no result is computed there yet.
+
+### Validation
+
+`python3 Tools/ecg_rhythm_validate.py` resamples 35 s and 60 s annotated segments of PhysioNet
+[AFDB](https://physionet.org/content/afdb/1.0.0/), [LTAFDB](https://physionet.org/content/ltafdb/1.0.0/),
+[NSRDB](https://physionet.org/content/nsrdb/1.0.0/) and (external only)
+[MITDB](https://physionet.org/content/mitdb/1.0.0/) to 500 Hz and runs them through the shipped detector and
+classifier. Databases are under the Open Data Commons Attribution License v1.0 (Goldberger et al.,
+Circulation 101(23):e215, 2000). Records are split alternately into training and held-out halves; the model
+was fitted on the training half.
+
+With the P-wave score as an input, which is how the app scores a capture that has one:
+
+| Held out | Sensitivity | Specificity | PPV | Inconclusive | Notifies: AF / non-AF |
+|---|---|---|---|---|---|
+| All (AFDB, LTAFDB, NSRDB) | 98.1% | 98.2% | 98.4% | 9.9% | 84.7% / 1.0% |
+| AFDB | 99.0% | 99.5% | 99.3% | 7.7% | 82.0% / 0.3% |
+| LTAFDB | 97.9% | 97.4% | 98.5% | 10.8% | 85.2% / 1.6% |
+| NSRDB | n/a | 98.6% | n/a | 8.1% | n/a / 0.3% |
+| MITDB (external) | 100% | 97.9% | 86.6% | 15.4% | 92.0% / 0.6% |
+
+**The trade-off.** The same held-out segments scored on R-R alone: sensitivity 98.2%, specificity 94.2%,
+PPV 95.3%, inconclusive 5.4%, notifying 89.1% / 3.5%. The veto cuts false flags from 5.3% to 1.6% of non-AF
+segments and the share of AF segments flagged from 95.1% to **89.8%**. A higher veto level loses less AF but
+never none: on the training records 90 AF flags carried a score of 1.0.
+
+Sensitivity and specificity are over definite answers only. With inconclusive counted as a miss, 89.8% of
+held-out AF segments were flagged. 4.0% of held-out segments were unreadable. Atrial flutter was not flagged
+in held-out AFDB (0 of 46). PPV depends on how common AF is; in everyday use it will be far lower. These are
+chest-electrode recordings of other people: none of this measures accuracy on the strap's clasp, where a
+weaker P wave would make the veto act less often.
+
+**Limitations.** One result describes a whole reading, so a reading that is in AF for only part of its length
+can read as no pattern.

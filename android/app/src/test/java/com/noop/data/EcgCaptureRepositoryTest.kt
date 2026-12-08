@@ -112,4 +112,26 @@ class EcgCaptureRepositoryTest {
         val dropped = EcgCaptureEntity.merged(fresh.copy(analysisVersion = 4), old)
         assertEquals(listOf(null, 170.0, null), listOf(dropped.pttMeanMs, dropped.prMs, dropped.hrvRmssd))
     }
+
+    @Test
+    fun rhythmSaveNeedsTheSameBasisAndSkipsNoChange() = runBlocking {
+        var stored = capture(10, 5, alertedAt = 50)
+        var writes = 0
+        val repo = WhoopRepository(
+            dao { name, args ->
+                when (name) {
+                    "ecgCapturesAt" -> listOf(stored)
+                    "upsertEcgCapture" -> { stored = args[0] as EcgCaptureEntity; writes += 1; Unit }
+                    else -> error(name)
+                }
+            },
+        )
+        val basis = stored
+        assertTrue(repo.saveEcgRhythm(basis, "sinus", 0.9, "rr-1"))
+        assertFalse(repo.saveEcgRhythm(basis, "sinus", 0.9, "rr-1"))
+        assertFalse(repo.saveEcgRhythm(capture(10, 6), "possibleAfib", 1.0, "rr-1"))
+        assertEquals(1, writes)
+        assertEquals("sinus", stored.rhythmClass)
+        assertEquals(50L, stored.rhythmAlertedAt)
+    }
 }

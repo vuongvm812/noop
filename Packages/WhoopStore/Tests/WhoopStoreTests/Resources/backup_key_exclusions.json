@@ -19,6 +19,8 @@
    "noop.acceptedTermsAt",
    "noop.acceptedTermsVersion",
    "noop.onboarded",
+   "noopEcgRhythmAlerts",
+   "noopEcgRhythmConsentVersion",
    "noopRhythmConsentVersion"
   ],
   "Diagnostics and logs of this install": [

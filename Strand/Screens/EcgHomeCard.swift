@@ -43,8 +43,11 @@ struct EcgHomeCard: View {
 
     @State private var night: RhythmNight?
     @State private var lastCapture: EcgCaptureSummary?
+    @State private var lastRhythm: String?
+    @AppStorage(EcgRhythmConsent.acceptedVersionKey) private var ecgRhythmVersion = ""
     @State private var loaded = false
     @State private var probeDismissals = 0
+    @State private var captureChanges = 0
     @State private var showCaptures = false
 
     private var consentGiven: Bool {
@@ -67,10 +70,15 @@ struct EcgHomeCard: View {
                     Text(lastCaptureText(lastCapture))
                         .font(StrandFont.caption)
                         .foregroundStyle(StrandPalette.textSecondary)
+                    if EcgRhythmConsent.isAccepted(ecgRhythmVersion), let lastRhythm {
+                        Text(lastRhythm)
+                            .font(StrandFont.caption)
+                            .foregroundStyle(StrandPalette.textSecondary)
+                    }
                     NoopButton("View ECG captures", systemImage: "list.bullet", kind: .secondary) {
                         showCaptures = true
                     }
-                    .sheet(isPresented: $showCaptures) {
+                    .sheet(isPresented: $showCaptures, onDismiss: { captureChanges += 1 }) {
                         EcgCapturesView(repo: repo) { showCaptures = false }
                     }
                 }
@@ -82,12 +90,20 @@ struct EcgHomeCard: View {
         .background(NoopPanelSurface(tint: StrandPalette.restColor, cornerRadius: 20,
                                      surfaceOpacity: surfaceOpacity))
         .task(id: "\(consentGiven)|\(repo.refreshSeq)") { await load() }
-        .task(id: "\(repo.refreshSeq)|\(probeDismissals)") { await loadLastCapture() }
+        .task(id: "\(repo.refreshSeq)|\(probeDismissals)|\(captureChanges)|\(ecgRhythmVersion)") {
+            await loadLastCapture()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: EcgRhythmNotifier.capturesDidRefresh)) { _ in
+            captureChanges += 1
+        }
     }
 
     private func loadLastCapture() async {
         guard let store = await repo.storeHandle() else { return }
         lastCapture = (try? await store.lastEcgCapture(deviceId: repo.deviceId)) ?? nil
+        // The label of the same reading only: a newer one that is not analysed yet shows none.
+        let row = ((try? await store.ecgCaptures(deviceId: repo.deviceId, limit: 1)) ?? []).first
+        lastRhythm = row?.startTs == lastCapture?.startTs ? row.flatMap(EcgRhythmCopy.badge) : nil
     }
 
     private func load() async {

@@ -53,6 +53,13 @@ final class NavRouter: ObservableObject {
     /// active shell (macOS sidebar / iOS tab) reacts and routes itself, then resets this to nil.
     @Published var requestedDestination: Destination?
 
+    /// The ECG capture a tapped rhythm notification asks to open; cleared by `EcgCaptureDeepLink`.
+    struct EcgCaptureLink: Equatable {
+        let deviceId: String
+        let startTs: Int
+    }
+    @Published var pendingEcgCapture: EcgCaptureLink?
+
     /// Set when a screen's top-bar "+" asks the shell to open the quick-action sheet (the sheet lives
     /// in the iOS shell). The shell presents it, then resets this to false.
     @Published var quickActionsRequested = false

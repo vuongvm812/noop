@@ -29,6 +29,9 @@ struct StrandApp: App {
         NotificationPresenter.shared.onDailySummaryTapped = { [weak router] day in router?.openDailySummary(day: day) }
         // #91: the weekly summary opens Trends, where the week's digest lives.
         NotificationPresenter.shared.onWeeklySummaryTapped = { [weak router] in router?.openTrends() }
+        NotificationPresenter.shared.onEcgRhythmTapped = { [weak router] device, start in
+            router?.pendingEcgCapture = NavRouter.EcgCaptureLink(deviceId: device, startTs: start)
+        }
     }
 
     @StateObject private var model = AppModel()

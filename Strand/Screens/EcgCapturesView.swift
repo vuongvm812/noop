@@ -9,6 +9,9 @@ struct EcgCapturesView: View {
     let onDone: () -> Void
 
     @State private var captures: [EcgCaptureRow]?
+    @AppStorage(EcgRhythmConsent.acceptedVersionKey) private var rhythmVersion = ""
+
+    private var rhythmConsented: Bool { EcgRhythmConsent.isAccepted(rhythmVersion) }
 
     var body: some View {
         NavigationStack {
@@ -52,7 +55,7 @@ struct EcgCapturesView: View {
         #if os(macOS)
         .frame(minWidth: 640, minHeight: 520)
         #endif
-        .task { await load() }
+        .task(id: rhythmConsented) { await load() }
     }
 
     private func load() async {
@@ -60,7 +63,10 @@ struct EcgCapturesView: View {
             captures = []
             return
         }
-        _ = try? await EcgCaptureAnalyzer.refresh(store: store, deviceId: repo.deviceId)
+        // Stored rows first: the first classification of a long history takes a while.
+        let stored = (try? await store.ecgCaptures(deviceId: repo.deviceId)) ?? []
+        if !stored.isEmpty { captures = stored }
+        try? await EcgRhythmNotifier.refreshAndAlert(store: store, deviceId: repo.deviceId)
         captures = (try? await store.ecgCaptures(deviceId: repo.deviceId)) ?? []
     }
 
@@ -80,6 +86,12 @@ struct EcgCapturesView: View {
             Text(EcgCaptureText.summary(capture))
                 .font(StrandFont.caption)
                 .foregroundStyle(StrandPalette.textSecondary)
+            if rhythmConsented, let badge = EcgRhythmCopy.badge(capture) {
+                Text(badge)
+                    .font(StrandFont.caption)
+                    .foregroundStyle(capture.rhythmClass == EcgRhythmClass.possibleAfib.rawValue
+                                     ? StrandPalette.statusWarning : StrandPalette.textSecondary)
+            }
         }
     }
 }

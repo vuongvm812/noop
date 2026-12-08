@@ -1293,7 +1293,7 @@ final class AppModel: ObservableObject {
         Task(priority: .utility) { [repo, live] in
             guard let store = await repo.storeHandle() else { return }
             do {
-                try await EcgCaptureAnalyzer.refresh(store: store, deviceId: repo.deviceId)
+                try await EcgRhythmNotifier.refreshAndAlert(store: store, deviceId: repo.deviceId)
             } catch {
                 live.append(log: AppModel.stamped("ECG: capture refresh failed: \(error.localizedDescription)"))
             }

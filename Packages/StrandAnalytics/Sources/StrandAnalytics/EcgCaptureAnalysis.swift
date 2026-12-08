@@ -38,6 +38,14 @@ public struct EcgCaptureAnalysis: Equatable, Sendable {
     public let rrMs: [Double]
     /// Per entry of `rrMs`: true when it starts on the beat the entry before it ended on.
     public let rrFollows: [Bool]
+    /// `rrMs` split by usable stretch, so no successive difference is taken across a gap.
+    public var rrStretches: [[Double]] {
+        var out = [[Double]]()
+        for (i, rr) in rrMs.enumerated() {
+            if i > 0, i < rrFollows.count, rrFollows[i] { out[out.count - 1].append(rr) } else { out.append([rr]) }
+        }
+        return out
+    }
     /// Mean record score, 0...1.
     public let quality: Double
     public let usableSeconds: Double
