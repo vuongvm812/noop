@@ -139,6 +139,10 @@ enum MetricCatalog {
         // Spot HRV readings, one entry per way of taking them; never merged with the overnight "hrv".
         d(HRVSnapshot.metricKey, String(localized: "HRV reading (wrist)"), "Heart", "ms", HRVSnapshot.sourceId, "waveform.path", 0, true),
         d(HRVSnapshot.metricKey, String(localized: "HRV reading (ECG clasp)"), "Heart", "ms", HRVSnapshot.ecgSourceId, "waveform.path.ecg", 0, true),
+        // Derived on read from `ecgCapture` (see `Repository.ecgPulseArrivalSeries`); hidden until its
+        // Experimental switch is on.
+        d(ecgPulseArrivalKey, String(localized: "Pulse arrival time"), "Heart", "ms", "my-whoop", "waveform.path.ecg", 0, nil,
+          String(localized: "Relative vascular timing from your ECG captures. Compare it only with your own readings.")),
 
         // ── Charge (was Recovery)
         d("recovery", String(localized: "Charge"), "Charge", "%", "my-whoop", "heart.circle", 0, true,
@@ -263,7 +267,12 @@ enum MetricCatalog {
         d("stress", String(localized: "Stress"), "Health", "/100", "xiaomi-band", "gauge.with.dots.needle.50percent", 0, false),
     ]
 
-    static func inCategory(_ c: String) -> [MetricDescriptor] { all.filter { $0.category == c } }
+    static let ecgPulseArrivalKey = "ecg_pat_ms"
+
+    static func inCategory(_ c: String) -> [MetricDescriptor] {
+        let showsPulse = UserDefaults.standard.bool(forKey: PuffinExperiment.ecgPulseArrivalKey)
+        return all.filter { $0.category == c && (showsPulse || $0.key != ecgPulseArrivalKey) }
+    }
 
     /// Explicit fused view for the rolling-average tile, not a replacement for source-specific entries.
     static let combinedStepsSource = "noop-combined-steps"

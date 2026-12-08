@@ -4,8 +4,8 @@ import androidx.room.Entity
 
 /**
  * One `ecgCapture` row (v46 / MIGRATION_45_46): what NOOP derived from one banked ECG reading. The columns
- * from [hrvRmssd] to [rhythmModelVersion] are written by analyses layered on top of this table; the capture
- * pass leaves them null. Swift twin: `EcgCaptureRow` (GRDB `v52-ecg-capture`). See docs/ECG_CAPTURES.md.
+ * from [hrvRmssd] to [rhythmModelVersion] come from analyses layered on top of this table; building the row
+ * leaves them null. Swift twin: `EcgCaptureRow` (GRDB `v52-ecg-capture`). See docs/ECG_CAPTURES.md.
  */
 @Entity(tableName = "ecgCapture", primaryKeys = ["deviceId", "startTs"])
 data class EcgCaptureEntity(
@@ -47,15 +47,18 @@ data class EcgCaptureEntity(
     companion object {
         /**
          * [fresh] carrying over what later analyses wrote on [old]. Results are dropped when the basis
-         * changed, except `rhythmAlertedAt`: an alert already shown must not be shown again.
+         * changed, except `rhythmAlertedAt`: an alert already shown must not be shown again. A pulse or
+         * morphology value [fresh] already holds wins over the old one.
          */
         fun merged(fresh: EcgCaptureEntity, old: EcgCaptureEntity): EcgCaptureEntity {
             val row = fresh.copy(rhythmAlertedAt = old.rhythmAlertedAt)
             if (!fresh.sameBasis(old)) return row
             return row.copy(
                 hrvRmssd = old.hrvRmssd, hrvSdnn = old.hrvSdnn, hrvBeats = old.hrvBeats,
-                pttMeanMs = old.pttMeanMs, pttSdMs = old.pttSdMs, prMs = old.prMs, qrsMs = old.qrsMs,
-                qtMs = old.qtMs, qtcMs = old.qtcMs, pWaveScore = old.pWaveScore,
+                pttMeanMs = fresh.pttMeanMs ?: old.pttMeanMs, pttSdMs = fresh.pttSdMs ?: old.pttSdMs,
+                prMs = fresh.prMs ?: old.prMs, qrsMs = fresh.qrsMs ?: old.qrsMs,
+                qtMs = fresh.qtMs ?: old.qtMs, qtcMs = fresh.qtcMs ?: old.qtcMs,
+                pWaveScore = fresh.pWaveScore ?: old.pWaveScore,
                 rhythmClass = old.rhythmClass, rhythmConfidence = old.rhythmConfidence,
                 rhythmModelVersion = old.rhythmModelVersion,
             )
@@ -108,4 +111,16 @@ interface EcgCaptureStore {
         sdnn: Double,
         beats: Int,
     ): Boolean
+
+    /** The stored optical (v26) windows in a span, ascending. */
+    suspend fun ecgOpticalSamples(deviceId: String, from: Long, to: Long, limit: Int): List<PpgWaveformSampleEntity>
+
+    /** Sub-second words of the optical windows in a span, by window second. */
+    suspend fun ecgOpticalSubseconds(deviceId: String, from: Long, to: Long): Map<Long, Int>
+
+    /**
+     * Store the pulse-arrival and morphology columns of [row], only while the stored capture still has the
+     * same basis. False when it changed, is gone, or already holds these values.
+     */
+    suspend fun saveEcgBeatMetrics(row: EcgCaptureEntity): Boolean
 }

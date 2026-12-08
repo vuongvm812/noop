@@ -53,6 +53,10 @@ enum PuffinExperiment {
 
     static var ecgRawDataEnabled: Bool { UserDefaults.standard.bool(forKey: ecgRawDataKey) }
 
+    /// Shows pulse arrival time on ECG captures and in Explore (default OFF). Display only: it sends nothing
+    /// to the strap, so it is not in `fiveMGGatedKeys`. Android twin: `KEY_ECG_PULSE_ARRIVAL`.
+    static let ecgPulseArrivalKey = "noopEcgPulseArrival"
+
     /// Opt-in "SpO₂ strap estimate" display (#103, extended to Oura by queue 11a): surfaces a nightly
     /// candidate SpO₂ mean in the Blood Oxygen tile/card, labelled "strap estimate (unverified)". The
     /// transform is device-conditional (`IntelligenceEngine`):

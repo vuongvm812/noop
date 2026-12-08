@@ -686,6 +686,7 @@ private data class V26Record(
     val samples: List<Int>,
     val burstIndex: Int?,
     val baseCode: Long?,
+    val subseconds: Int? = null,
 )
 
 private fun decodeWhoop5HistoricalV26(frame: ByteArray, limit: Int): V26Record? {
@@ -723,7 +724,8 @@ private fun decodeWhoop5HistoricalV26(frame: ByteArray, limit: Int): V26Record? 
     // every index under 256 the two readings agree exactly, and above it only the wide one is right.
     val rawBurstIndex = frame.histU16(21, limit)
     return V26Record(unix = unix, samples = samples,
-        burstIndex = rawBurstIndex?.takeIf { it > 0 }, baseCode = baseCode)
+        burstIndex = rawBurstIndex?.takeIf { it > 0 }, baseCode = baseCode,
+        subseconds = frame.histU16(19, limit))
 }
 
 /**
@@ -1063,7 +1065,7 @@ fun extractHistoricalStreams(
                             // zero samples never banks an empty row (mirrors the Swift `!samples.isEmpty`).
                             if (rec.samples.isNotEmpty()) {
                                 ppgWaveform.add(
-                                    PpgWaveformRow(baseTs, rec.samples, rec.burstIndex, rec.baseCode),
+                                    PpgWaveformRow(baseTs, rec.samples, rec.burstIndex, rec.baseCode, rec.subseconds),
                                 )
                             }
                         }

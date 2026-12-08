@@ -5154,4 +5154,8 @@
     <string name="backup_newer_schema">Diese Sicherung stammt von einer neueren NOOP-Version und kann hier nicht wiederhergestellt werden. Aktualisiere NOOP und stelle sie dann erneut wieder her. Deine aktuellen Daten wurden nicht verändert.</string>
     <string name="explore_metric_hrv_reading_wrist">HRV-Messung (Handgelenk)</string>
     <string name="explore_metric_hrv_reading_ecg">HRV-Messung (EKG-Schließe)</string>
+    <string name="explore_metric_pulse_arrival_time">Pulsankunftszeit</string>
+    <string name="explore_metric_pulse_arrival_time_description">Relative Gefäßlaufzeit aus deinen EKG-Aufzeichnungen. Vergleiche sie nur mit deinen eigenen Werten.</string>
+    <string name="ecg_pulse_arrival_toggle">Pulsankunftszeit (experimentell)</string>
+    <string name="ecg_pulse_arrival_blurb">Zeigt einen relativen Gefäßlaufzeit-Trend in Explore. Benötigt die optische Kurve: aktiviere vor der Aufzeichnung das EKG-Rohdaten-Gate.</string>
 </resources>

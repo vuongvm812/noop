@@ -337,6 +337,9 @@ data class PpgWaveformRow(
     /** #2019: the absolute optical code [samples] are deltas from; null on a legacy row, whose absolute
      *  level is gone for good because a delta series cannot be inverted without it. */
     val baseCode: Long? = null,
+    /** The record's sub-second word (frame-abs 19), read as 1/32768 s; banked in `deviceMetricSample`.
+     *  Swift twin: `PpgWaveformSample.subseconds`. */
+    val subseconds: Int? = null,
 )
 
 /**
@@ -415,6 +418,9 @@ enum class DeviceMetricKind(val wire: String) {
     ACTIVITY_HR_BPM("activity_hr_bpm"),
     /** Workout speed in metres per second. */
     SPEED_MPS("speed_mps"),
+    /** Not a watch series: the sub-second word (1/32768 s) of one WHOOP v26 optical window, kept at the
+     *  window's second so it can be placed against an ECG. Pruned with `ppgWaveformSample`. */
+    PPG_WINDOW_SUBSECOND("ppg_window_subsecond"),
 }
 
 /**
@@ -595,6 +601,43 @@ class WhoopRepository(
             if (old.startTs != row.startTs) dao.deleteEcgCapture(row.deviceId, old.startTs)
         }
         dao.upsertEcgCapture(row)
+        true
+    }
+
+    override suspend fun ecgOpticalSamples(
+        deviceId: String,
+        from: Long,
+        to: Long,
+        limit: Int,
+    ): List<PpgWaveformSampleEntity> = dao.ppgWaveformSamples(deviceId, from, to, limit)
+
+    override suspend fun ecgOpticalSubseconds(deviceId: String, from: Long, to: Long): Map<Long, Int> =
+        dao.deviceMetricSamples(deviceId, DeviceMetricKind.PPG_WINDOW_SUBSECOND.wire, from, to, DEFAULT_LIMIT)
+            .associate { it.ts to it.value.toInt() }
+
+    /** Daily mean pulse arrival time of the ECG captures, derived on read so the trend cannot disagree with
+     *  them. Swift twin: `Repository.ecgPulseArrivalSeries`. */
+    suspend fun ecgPulseArrivalSeries(deviceId: String, zone: java.time.ZoneId): List<Pair<String, Double>> {
+        val byDay = java.util.TreeMap<String, MutableList<Double>>()
+        for (id in importedSourceIdsFor(deviceId)) {
+            for (capture in dao.ecgCaptures(id, 5_000)) {
+                val value = capture.pttMeanMs ?: continue
+                val day = java.time.Instant.ofEpochSecond(capture.startTs).atZone(zone).toLocalDate().toString()
+                byDay.getOrPut(day) { mutableListOf() }.add(value)
+            }
+        }
+        return byDay.map { (day, values) -> day to values.sum() / values.size }
+    }
+
+    override suspend fun saveEcgBeatMetrics(row: EcgCaptureEntity): Boolean = transactor.run {
+        val stored = dao.ecgCapturesAt(row.deviceId, listOf(row.startTs)).firstOrNull()
+            ?.takeIf { it.sameBasis(row) } ?: return@run false
+        val next = stored.copy(
+            pttMeanMs = row.pttMeanMs, pttSdMs = row.pttSdMs, prMs = row.prMs, qrsMs = row.qrsMs,
+            qtMs = row.qtMs, qtcMs = row.qtcMs, pWaveScore = row.pWaveScore,
+        )
+        if (next == stored) return@run false
+        dao.upsertEcgCapture(next)
         true
     }
 
@@ -814,19 +857,31 @@ class WhoopRepository(
         // (deviceId, ts), IGNORE-on-conflict keeps the FIRST-seen waveform for a second (mirrors every
         // other per-second stream). Packed into one compact i16 BLOB per row (see packPpgSamples).
         if (streams.ppgWaveform.isNotEmpty()) {
-            dao.insertPpgWaveform(
+            val inserted = dao.insertPpgWaveform(
                 streams.ppgWaveform.map {
                     PpgWaveformSampleEntity(deviceId, it.ts, StreamPersistence.packPpgSamples(it.samples),
                         it.burstIndex, it.baseCode)
                 },
             )
+            // The window's sub-second, which the waveform table has no column for. Only for the windows
+            // this call stored (-1 marks an ignored row): a sub-second belongs to its own waveform.
+            val subseconds = streams.ppgWaveform.zip(inserted).mapNotNull { (row, id) ->
+                row.subseconds?.takeIf { id != -1L }?.let {
+                    DeviceMetricSampleEntity(deviceId, row.ts, DeviceMetricKind.PPG_WINDOW_SUBSECOND.wire,
+                        it.toDouble(), "r26")
+                }
+            }
+            if (subseconds.isNotEmpty()) dao.upsertDeviceMetric(subseconds)
             // #1911 rolling retention, amortised and best-effort on exactly the same terms as the v18-aux
             // sweep below (see [PPG_WAVEFORM_RETENTION_ROWS] for why this is newest-N and not an age-based
             // drop). Its own counter: a batch routinely writes one of these two tables and not the other.
             val bankedPpg = (ppgWaveformRowsSincePrune[deviceId] ?: 0) + streams.ppgWaveform.size
             ppgWaveformRowsSincePrune[deviceId] = bankedPpg
             if (bankedPpg >= ppgWaveformPruneEveryRows) {
-                runCatching { dao.prunePpgWaveform(deviceId, ppgWaveformRetentionRows) }
+                runCatching {
+                    dao.prunePpgWaveform(deviceId, ppgWaveformRetentionRows)
+                    dao.prunePpgSubseconds(deviceId, DeviceMetricKind.PPG_WINDOW_SUBSECOND.wire)
+                }
                     .onSuccess { ppgWaveformRowsSincePrune[deviceId] = 0 }
                     // prunePpgWaveform is a suspend call, so a scope cancellation arrives here as a
                     // CancellationException that runCatching would otherwise swallow, leaving the caller

@@ -5109,4 +5109,8 @@
     <string name="backup_newer_schema">Questo backup è stato creato con una versione più recente di NOOP e non può essere ripristinato qui. Aggiorna NOOP, poi ripristinalo di nuovo. I tuoi dati attuali non sono stati modificati.</string>
     <string name="explore_metric_hrv_reading_wrist">Lettura HRV (polso)</string>
     <string name="explore_metric_hrv_reading_ecg">Lettura HRV (chiusura ECG)</string>
+    <string name="explore_metric_pulse_arrival_time">Tempo di arrivo del polso</string>
+    <string name="explore_metric_pulse_arrival_time_description">Tempistica vascolare relativa dalle tue acquisizioni ECG. Confrontala solo con le tue letture.</string>
+    <string name="ecg_pulse_arrival_toggle">Tempo di arrivo del polso (sperimentale)</string>
+    <string name="ecg_pulse_arrival_blurb">Mostra una tendenza vascolare relativa in Explore. Richiede la forma d\'onda ottica: attiva il gate dei dati grezzi ECG prima di acquisire.</string>
 </resources>

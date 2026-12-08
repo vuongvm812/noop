@@ -97,4 +97,19 @@ class EcgCaptureRepositoryTest {
         assertEquals(listOf<Any?>("d", 10L, 60, 31.5, 40.0, 58), calls.first())
         assertEquals(calls[0], calls[1])
     }
+
+    /** One write carries a derived row's pulse and morphology; what it could not compute is kept. */
+    @Test
+    fun mergeLetsFreshPulseAndMorphologyWinAndKeepsTheRest() {
+        val plain = capture(10, 10).copy(analysisVersion = 3)
+        val old = plain.copy(pttMeanMs = 200.0, pttSdMs = 5.0, prMs = 160.0, hrvRmssd = 30.0)
+        val fresh = plain.copy(prMs = 170.0, qrsMs = 90.0)
+        val row = EcgCaptureEntity.merged(fresh, old)
+        assertEquals(
+            listOf(200.0, 5.0, 170.0, 90.0, null, 30.0),
+            listOf(row.pttMeanMs, row.pttSdMs, row.prMs, row.qrsMs, row.qtMs, row.hrvRmssd),
+        )
+        val dropped = EcgCaptureEntity.merged(fresh.copy(analysisVersion = 4), old)
+        assertEquals(listOf(null, 170.0, null), listOf(dropped.pttMeanMs, dropped.prMs, dropped.hrvRmssd))
+    }
 }

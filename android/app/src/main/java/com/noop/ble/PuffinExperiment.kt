@@ -67,6 +67,12 @@ class PuffinExperiment(
         get() = prefs.getBoolean(KEY_ECG_RAW_DATA, false)
         set(v) = prefs.edit().putBoolean(KEY_ECG_RAW_DATA, v).apply()
 
+    /** Shows pulse arrival time in Explore (default off). Display only: nothing is sent to the strap.
+     *  Swift twin: `PuffinExperiment.ecgPulseArrivalKey`. */
+    var ecgPulseArrival: Boolean
+        get() = prefs.getBoolean(KEY_ECG_PULSE_ARRIVAL, false)
+        set(v) = prefs.edit().putBoolean(KEY_ECG_PULSE_ARRIVAL, v).apply()
+
     /** Whether the MG ECG probe may send its three session toggles. Twin of Apple's `ecgEnabled`. */
     var ecgEnabled: Boolean
         get() = prefs.getBoolean(KEY_ECG, false)
@@ -309,6 +315,7 @@ class PuffinExperiment(
         /** "ECG raw-data gate" opt-in — the `enable_raw_data_w_ecg` strap write (mirrors macOS
          *  `PuffinExperiment.ecgRawDataKey`). (#891) */
         const val KEY_ECG_RAW_DATA = "noopEcgRawDataGate"
+        const val KEY_ECG_PULSE_ARRIVAL = "noopEcgPulseArrival"
 
         /** "Ask Android to pair" opt-in — the explicit `createBond()` experiment (#1635). Android-only,
          *  so no macOS key to mirror. */

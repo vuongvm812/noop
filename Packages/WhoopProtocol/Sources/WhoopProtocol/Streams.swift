@@ -402,7 +402,11 @@ public struct PpgWaveformSample: Equatable, Codable, Sendable {
     /// written before it was read, and that nil is TRUE rather than merely missing: a delta series
     /// cannot be inverted without its starting point, so those windows have no recoverable level.
     public let baseCode: Int?
-    public init(ts: Int, samples: [Int], burstIndex: Int? = nil, baseCode: Int? = nil) {
+    /// The record's sub-second word at frame-abs 19, read as 1/32768 s like the ECG records'. Nil for
+    /// archives decoded before it was read. Banked beside the window in `deviceMetricSample`.
+    public let subseconds: Int?
+    public init(ts: Int, samples: [Int], burstIndex: Int? = nil, baseCode: Int? = nil, subseconds: Int? = nil) {
+        self.subseconds = subseconds
         self.ts = ts
         self.samples = samples
         self.burstIndex = burstIndex
@@ -493,6 +497,9 @@ public enum DeviceMetricKind: String, CaseIterable, Codable, Sendable {
     case activityHrBpm = "activity_hr_bpm"
     /// Workout speed in metres per second.
     case speedMps = "speed_mps"
+    /// Not a watch series: the sub-second word (1/32768 s) of one WHOOP v26 optical window, kept at the
+    /// window's second so it can be placed against an ECG. Pruned with `ppgWaveformSample`.
+    case ppgWindowSubsecond = "ppg_window_subsecond"
 }
 
 /// One time-stamped value of a watch-computed series, persisted to `deviceMetricSample` keyed by

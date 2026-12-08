@@ -12,7 +12,8 @@ import org.robolectric.annotation.Config
 
 /**
  * `deviceMetricSample` and `garminSyncedFile` against a real Room database (Robolectric), so the
- * dedup keys are proven by SQLite rather than by a mocked DAO. Swift twin: `GarminMetricStorageTests`,
+ * dedup keys, and the optical sub-second rows kept beside `ppgWaveformSample`, are proven by SQLite rather
+ * than by a mocked DAO. Swift twin: `GarminMetricStorageTests`,
  * which runs the same cases against GRDB.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -95,5 +96,32 @@ class GarminMetricStorageRoomTest {
         w.execSQL(insert, arrayOf<Any>("garmin-1", 7, 128, 32, 1, 1_100_000_000L, 8192L, 1_760_010_000L))
         assertEquals(2, count("SELECT COUNT(*) FROM garminSyncedFile"))
         assertEquals(1_760_000_000, count("SELECT ingestedAt FROM garminSyncedFile WHERE size = 4096"))
+    }
+
+    private fun window(ts: Long, word: Int?) =
+        PpgWaveformRow(ts = ts, samples = listOf(1, -2, 3), burstIndex = 0, subseconds = word)
+
+    private fun subseconds(deviceId: String): List<Pair<Long, Double>> =
+        metricRows(deviceId).filter { it.first == "ppg_window_subsecond" }.map { it.second to it.third }
+
+    /** A sub-second belongs to the window that was stored with it, so a later record of the same second
+     *  must neither replace it nor give one to a window stored without. Swift twin: `PpgWaveformSampleTests`. */
+    @Test
+    fun subsecondsAreBankedOnlyForNewlyStoredWindows() = runBlocking {
+        repo.insert(StreamBatch(ppgWaveform = listOf(window(100, 7), window(101, null))), "dev1")
+        repo.insert(StreamBatch(ppgWaveform = listOf(window(100, 8), window(101, 9), window(102, 10))), "dev1")
+        assertEquals(listOf(100L to 7.0, 102L to 10.0), subseconds("dev1"))
+    }
+
+    @Test
+    fun subsecondsArePrunedWithTheirWindows() = runBlocking {
+        for ((device, ts) in listOf("dev2" to 50L, "dev1" to 100L, "dev1" to 101L, "dev1" to 102L)) {
+            repo.insert(
+                StreamBatch(ppgWaveform = listOf(window(ts, ts.toInt()))), device,
+                ppgWaveformPruneEveryRows = 1, ppgWaveformRetentionRows = 2,
+            )
+        }
+        assertEquals(listOf(101L to 101.0, 102L to 102.0), subseconds("dev1"))
+        assertEquals(listOf(50L to 50.0), subseconds("dev2"))
     }
 }

@@ -469,9 +469,21 @@ extension WhoopStore {
                     VALUES (?, ?, ?, ?, ?)
                     ON CONFLICT(deviceId, ts) DO NOTHING
                     """)
+                // The window's sub-second, which the waveform table has no column for. DO NOTHING like the
+                // waveform, so both keep the first-seen record of a second.
+                let sub = try db.cachedStatement(sql: """
+                    INSERT INTO deviceMetricSample (deviceId, ts, kind, value, source)
+                    VALUES (?, ?, ?, ?, 'r26')
+                    ON CONFLICT(deviceId, kind, ts) DO NOTHING
+                    """)
                 for s in streams.ppgWaveform {
                     try stmt.execute(arguments: [deviceId, s.ts, WhoopStore.packPpgSamples(s.samples),
                                                  s.burstIndex, s.baseCode])
+                    // Only for the window this call stored: a sub-second belongs to its own waveform.
+                    if db.changesCount > 0, let word = s.subseconds {
+                        try sub.execute(arguments: [deviceId, s.ts, DeviceMetricKind.ppgWindowSubsecond.rawValue,
+                                                    Double(word)])
+                    }
                     ppgWaveformWritten += 1
                 }
             }
@@ -568,12 +580,16 @@ extension WhoopStore {
             let banked = (ppgWaveformRowsSincePrune[deviceId] ?? 0) + ppgWaveformWritten
             ppgWaveformRowsSincePrune[deviceId] = banked
             if banked >= ppgWaveformPruneEveryRows,
-               (try? syncWrite { db in
+               (try? syncWrite { db -> Void in
                    try db.execute(sql: """
                        DELETE FROM ppgWaveformSample WHERE deviceId = ? AND ts < (
                            SELECT MIN(ts) FROM (
                                SELECT ts FROM ppgWaveformSample WHERE deviceId = ? ORDER BY ts DESC LIMIT ?))
                        """, arguments: [deviceId, deviceId, ppgWaveformRetentionRows])
+                   try db.execute(sql: """
+                       DELETE FROM deviceMetricSample WHERE deviceId = ? AND kind = ? AND ts < (
+                           SELECT MIN(ts) FROM ppgWaveformSample WHERE deviceId = ?)
+                       """, arguments: [deviceId, DeviceMetricKind.ppgWindowSubsecond.rawValue, deviceId])
                }) != nil {
                 ppgWaveformRowsSincePrune[deviceId] = 0
             }

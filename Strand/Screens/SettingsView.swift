@@ -22,6 +22,7 @@ struct SettingsView: View {
     static let ecgOptInAnchor = "settings.ecgOptIn"
 
     @AppStorage(PuffinExperiment.ecgKey) private var ecgOptIn = false
+    @AppStorage(PuffinExperiment.ecgPulseArrivalKey) private var ecgPulseArrival = false
 
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var live: LiveState
@@ -1890,7 +1891,7 @@ struct SettingsView: View {
         // a second copy; the persisted keys and reversible disable actions remain unchanged there.
         if showFiveMGControls || model.repo.activeDeviceIsOura { spo2CandidateCard }
         if model.repo.activeDeviceIsOura { ouraAllDayLiveHRCard }   // item 27
-        if focusEcgOptIn || ecgOptIn || model.isWhoop5MG { ecgOptInCard.id(Self.ecgOptInAnchor) }
+        if focusEcgOptIn || ecgOptIn || ecgPulseArrival || model.isWhoop5MG { ecgOptInCard.id(Self.ecgOptInAnchor) }
         sleepStagingCard
         rawSensorDiagnosticsCard
     }
@@ -1912,6 +1913,17 @@ struct SettingsView: View {
                 .toggleStyle(.switch)
                 .tint(StrandPalette.accent)
                 Text("Capture also needs Test Centre, Connection turned on, and asks for confirmation every time.")
+                    .font(StrandFont.caption)
+                    .foregroundStyle(StrandPalette.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Toggle(isOn: $ecgPulseArrival) {
+                    Text("Pulse arrival time (experimental)")
+                        .font(StrandFont.subhead)
+                        .foregroundStyle(StrandPalette.textPrimary)
+                }
+                .toggleStyle(.switch)
+                .tint(StrandPalette.accent)
+                Text("Shows a relative vascular-timing trend on captures and in Explore. Needs the optical waveform: turn on the ECG raw-data gate in Test Centre before capturing.")
                     .font(StrandFont.caption)
                     .foregroundStyle(StrandPalette.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)

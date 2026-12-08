@@ -48,6 +48,7 @@ object EcgCaptureAnalyzer {
                 same.analysisVersion == EcgCaptureAnalysis.ANALYSIS_VERSION &&
                 (same.sampleRateHz != null || same.rateStatus !in RETRYABLE || now - end > RETRY_SECONDS)
             ) {
+                EcgBeatMetrics.update(store, same, now = now)
                 continue
             }
             // Retention has eaten the front of this reading: the stored row describes more than is left.
@@ -57,7 +58,8 @@ object EcgCaptureAnalyzer {
             if (records.isEmpty()) continue
             val rr = store.ecgReferenceRr(deviceId, start - RR_LEAD_SECONDS, end + RR_TAIL_SECONDS)
             val analysis = EcgCaptureAnalysis.analyze(records, rr)
-            val row = row(deviceId, start, end, count, analysis)
+            // One write carries the row with its pulse and morphology columns, so none can be left behind.
+            val row = EcgBeatMetrics.filled(store, row(deviceId, start, end, count, analysis), analysis)
             if (store.saveDerivedEcgCapture(row, overlapping.map { it.startTs })) {
                 written += 1
                 // The HRV columns describe the row just written, from the same analysis.

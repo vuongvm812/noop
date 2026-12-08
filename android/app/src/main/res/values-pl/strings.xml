@@ -5293,4 +5293,8 @@
     <string name="backup_newer_schema">Ta kopia zapasowa pochodzi z nowszej wersji NOOP i nie można jej tu przywrócić. Zaktualizuj NOOP, a potem przywróć ją ponownie. Obecne dane pozostały bez zmian.</string>
     <string name="explore_metric_hrv_reading_wrist">Pomiar HRV (nadgarstek)</string>
     <string name="explore_metric_hrv_reading_ecg">Pomiar HRV (zapięcie EKG)</string>
+    <string name="explore_metric_pulse_arrival_time">Czas przybycia tętna</string>
+    <string name="explore_metric_pulse_arrival_time_description">Względny czas naczyniowy z Twoich rejestracji EKG. Porównuj go tylko z własnymi odczytami.</string>
+    <string name="ecg_pulse_arrival_toggle">Czas przybycia tętna (eksperymentalne)</string>
+    <string name="ecg_pulse_arrival_blurb">Pokazuje względny trend naczyniowy w Explore. Wymaga przebiegu optycznego: przed rejestracją włącz bramkę surowych danych EKG.</string>
 </resources>

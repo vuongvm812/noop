@@ -5043,4 +5043,8 @@
     <string name="backup_newer_schema">此备份由更新版本的 NOOP 创建，无法在此恢复。请更新 NOOP 后重新恢复。你当前的数据未受影响。</string>
     <string name="explore_metric_hrv_reading_wrist">HRV 读数（手腕）</string>
     <string name="explore_metric_hrv_reading_ecg">HRV 读数（ECG 表扣）</string>
+    <string name="explore_metric_pulse_arrival_time">脉搏到达时间</string>
+    <string name="explore_metric_pulse_arrival_time_description">来自心电记录的相对血管时序。请仅与你自己的读数比较。</string>
+    <string name="ecg_pulse_arrival_toggle">脉搏到达时间（实验性）</string>
+    <string name="ecg_pulse_arrival_blurb">在 Explore 中显示相对血管时序趋势。需要光学波形：记录前请开启心电原始数据开关。</string>
 </resources>

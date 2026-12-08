@@ -26,7 +26,7 @@ data class EcgCaptureAnalysis(
 ) {
     companion object {
         /** Bumped whenever the numbers this produces change, so stored captures are recomputed. */
-        const val ANALYSIS_VERSION = 2
+        const val ANALYSIS_VERSION = 3
 
         /** Swift twin: `EcgCaptureAnalysis.analyze(records:referenceRrMs:)`. */
         fun analyze(records: List<EcgRecord>, referenceRrMs: List<Double>): EcgCaptureAnalysis =

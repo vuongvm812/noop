@@ -241,6 +241,43 @@ final class PpgWaveformSampleTests: XCTestCase {
                        "dev2's older rows must survive dev1's sweep — the DELETE is per device")
     }
 
+    private func subseconds(_ s: WhoopStore, _ device: String) async throws -> [[Int]] {
+        try await s.deviceMetricSamples(deviceId: device, kind: .ppgWindowSubsecond, from: 0, to: 10_000)
+            .map { [$0.ts, Int($0.value)] }
+    }
+
+    /// A sub-second belongs to the window that was stored with it, so a later record of the same second
+    /// must neither replace it nor give one to a window stored without.
+    func testSubsecondsAreBankedOnlyForNewlyStoredWindows() async throws {
+        let s = try await retentionStore()
+        func window(_ ts: Int, _ word: Int?) -> PpgWaveformSample {
+            PpgWaveformSample(ts: ts, samples: realSamples, burstIndex: 0, subseconds: word)
+        }
+        _ = try await s.insert(Streams(ppgWaveform: [window(100, 7), window(101, nil)]), deviceId: "dev1")
+        _ = try await s.insert(Streams(ppgWaveform: [window(100, 8), window(101, 9), window(102, 10)]),
+                               deviceId: "dev1")
+        let rows = try await subseconds(s, "dev1")
+        XCTAssertEqual(rows, [[100, 7], [102, 10]])
+    }
+
+    func testSubsecondsArePrunedWithTheirWindows() async throws {
+        let s = try await retentionStore()
+        try await s.upsertDevice(id: "dev2", mac: nil, name: nil)
+        for (device, ts) in [("dev2", 50), ("dev1", 100), ("dev1", 101), ("dev1", 102)] {
+            _ = try await s.insert(
+                Streams(ppgWaveform: [PpgWaveformSample(ts: ts, samples: realSamples, burstIndex: 0,
+                                                        subseconds: ts)]),
+                deviceId: device,
+                v18AuxRetentionRows: WhoopStore.v18AuxRetentionRows,
+                v18AuxPruneEveryRows: WhoopStore.v18AuxPruneEveryRows,
+                ppgWaveformRetentionRows: 2, ppgWaveformPruneEveryRows: 1)
+        }
+        let mine = try await subseconds(s, "dev1")
+        XCTAssertEqual(mine, [[101, 101], [102, 102]])
+        let other = try await subseconds(s, "dev2")
+        XCTAssertEqual(other, [[50, 50]])
+    }
+
     /// The production cap must stay a WEEK-SCALE newest-N row count, not an age-based drop. Pins the
     /// constant so a future "just make it 7 days" edit has to confront `ppgWaveformRetentionRows`' note.
     func testProductionRetentionCapIsAWeekOfStrapSeconds() {

@@ -699,6 +699,7 @@ fun SettingsScreen(
     var helloDespiteRefusal by remember(rev) { mutableStateOf(puffinExperiment.helloDespiteBondRefusal) }
     // ECG raw-data gate (#891): the opt-in, the write result, and the attested-MG gate the buttons need.
     var ecgRawData by remember(rev) { mutableStateOf(puffinExperiment.ecgRawData) }
+    var ecgPulseArrival by remember(rev) { mutableStateOf(puffinExperiment.ecgPulseArrival) }
     val ecgGateReport by vm.ble.ecgRawDataGate.collectAsStateWithLifecycle()
     val ecgVariant by vm.ble.whoop5VariantFlow.collectAsStateWithLifecycle()
     val ecgVariantIsMG = ecgVariant.isMG
@@ -2905,6 +2906,42 @@ fun SettingsScreen(
                 }
                 Text(
                     uiString(R.string.l10n_settings_screen_noop_has_always_hoped_that_writing_19967036),
+                    style = NoopType.caption,
+                    color = Palette.textTertiary,
+                )
+
+                // --- Pulse arrival time: shows a derived trend, sends nothing. ---
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Text(
+                        uiString(R.string.ecg_pulse_arrival_toggle),
+                        style = NoopType.subhead,
+                        color = Palette.textPrimary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(
+                        checked = ecgPulseArrival,
+                        onCheckedChange = {
+                            ecgPulseArrival = it
+                            puffinExperiment.ecgPulseArrival = it
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Palette.surfaceBase,
+                            checkedTrackColor = Palette.accent,
+                            uncheckedThumbColor = Palette.textSecondary,
+                            uncheckedTrackColor = Palette.surfaceInset,
+                            uncheckedBorderColor = Palette.hairline,
+                        ),
+                        modifier = Modifier.semantics {
+                            contentDescription = uiString(R.string.ecg_pulse_arrival_toggle)
+                        },
+                    )
+                }
+                Text(
+                    uiString(R.string.ecg_pulse_arrival_blurb),
                     style = NoopType.caption,
                     color = Palette.textTertiary,
                 )

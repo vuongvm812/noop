@@ -840,6 +840,8 @@ private func decodeWhoop5HistoricalV26(_ frame: [UInt8], fb: FieldBuilder, limit
         fb.add(23, 4, "ppg_base_code", "ppg", value: .int(base),
                note: "absolute optical ADC code; ppg_waveform holds the deltas from it")
     }
+    // @19 u16: the record's sub-second word. The field list shows its first byte as a raw byte below.
+    fb.parsed["ppg_subseconds"] = readDType(frame, 19, "u16", limit).map { .int($0) }
     var samples: [Int] = []
     for off in stride(from: 27, to: 75, by: 2) {
         guard let v = readI16(frame, off, limit) else { break }

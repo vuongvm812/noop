@@ -5016,4 +5016,8 @@
     <string name="backup_newer_schema">Bản sao lưu này được tạo bởi phiên bản NOOP mới hơn nên không thể khôi phục tại đây. Hãy cập nhật NOOP rồi khôi phục lại. Dữ liệu hiện tại của bạn không bị thay đổi.</string>
     <string name="explore_metric_hrv_reading_wrist">Đo HRV (cổ tay)</string>
     <string name="explore_metric_hrv_reading_ecg">Đo HRV (khóa cài ECG)</string>
+    <string name="explore_metric_pulse_arrival_time">Thời gian mạch đến</string>
+    <string name="explore_metric_pulse_arrival_time_description">Thời gian mạch máu tương đối từ các bản ghi ECG của bạn. Chỉ so sánh với số đo của chính bạn.</string>
+    <string name="ecg_pulse_arrival_toggle">Thời gian mạch đến (thử nghiệm)</string>
+    <string name="ecg_pulse_arrival_blurb">Hiển thị xu hướng thời gian mạch máu tương đối trong Explore. Cần dạng sóng quang học: bật cổng dữ liệu thô ECG trước khi ghi.</string>
 </resources>

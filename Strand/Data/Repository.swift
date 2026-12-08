@@ -2626,6 +2626,13 @@ final class Repository: ObservableObject {
             return MetricSeriesResolution(requestedSource: preferredSource, candidates: candidates, points: [])
         }
 
+        if key == MetricCatalog.ecgPulseArrivalKey {
+            let points = await ecgPulseArrivalSeries(from: from, to: to).map {
+                ResolvedMetricPoint(day: $0.day, value: $0.value, source: deviceId, sourceKey: key)
+            }
+            return MetricSeriesResolution(requestedSource: preferredSource, candidates: candidates, points: points)
+        }
+
         // First candidate wins per day; later candidates only fill days no earlier one covered.
         var byDay: [String: ResolvedMetricPoint] = [:]
         for candidate in candidates {
@@ -2801,7 +2808,7 @@ final class Repository: ObservableObject {
         guard let store = await ensureStore(), let stamp = await readStamp(store: store) else {
             return await readExploreSeries(key: key, source: source, days: days, fullHistory: fullHistory)
         }
-        let arguments = "\(source)|\(key)|\(days)|\(fullHistory)"
+        let arguments = "\(source)|\(key)|\(days)|\(fullHistory)|\(showsEcgPulseArrival)"
         if exploreMemo.stamp == stamp, let hit = exploreMemo.byArguments[arguments] { return hit }
         let series = await readExploreSeries(key: key, source: source, days: days, fullHistory: fullHistory)
         if exploreMemo.stamp != stamp { exploreMemo = (stamp, [:]) }
@@ -2822,6 +2829,8 @@ final class Repository: ObservableObject {
         // day → value, lowest-priority source first; higher-priority sources overwrite per day so a
         // real import always wins over the computed strap value.
         var byDay: [String: Double] = [:]
+
+        if key == MetricCatalog.ecgPulseArrivalKey { return await ecgPulseArrivalSeries(from: from, to: to) }
 
         // Layer 3 (lowest): merged daily column for keys that have one. `self.days` is the published
         // imported ∪ computed daily cache (parameter `days` is the lookback window, not this).
@@ -2905,7 +2914,7 @@ final class Repository: ObservableObject {
     /// caller and uses the defaults; anything needing `fullHistory` must call `exploreSeries` directly or
     /// this must gain a window-aware key.
     func exploreAllSeries() async -> [String: [(day: String, value: Double)]]? {
-        let key = "\(deviceId)|\(refreshSeq)"
+        let key = "\(deviceId)|\(refreshSeq)|\(showsEcgPulseArrival)"
         if let cached = exploreAllCache, cached.key == key { return cached.byMetricID }
         var byMetricID: [String: [(day: String, value: Double)]] = [:]
         for descriptor in MetricCatalog.all {
@@ -3011,8 +3020,14 @@ final class Repository: ObservableObject {
         // The merged daily column, which `exploreSeries` layers under the WHOOP series, is handled by the
         // pure half below: in-memory over the already-published `days`, with `contains` short-circuiting
         // on the first day that carries the key — nothing like the 60 full merges it replaces.
-        return Self.nonEmptyMetricIDs(catalog, keysBySource: keysBySource, days: days,
-                                      whoopSource: canonicalDeviceId)
+        var found = Self.nonEmptyMetricIDs(catalog, keysBySource: keysBySource, days: days,
+                                           whoopSource: canonicalDeviceId)
+        // Not a stored series, so the key queries above cannot see it.
+        if let pulse = catalog.first(where: { $0.key == MetricCatalog.ecgPulseArrivalKey }),
+           await !ecgPulseArrivalSeries(from: "0000-01-01", to: "9999-12-31").isEmpty {
+            found.insert(pulse.id)
+        }
+        return found
     }
 
     /// The decision itself, split out from the queries so it is testable with no store and no app: given

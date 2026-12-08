@@ -216,6 +216,7 @@
    "noopWhoop5Capture",
    "noopWhoop5ClearStaleBond",
    "noopWhoop5DeepData",
+   "noopEcgPulseArrival",
    "noopWhoop5Ecg",
    "noopWhoop5ExplicitBond",
    "noopWhoop5HelloDespiteRefusal",
