@@ -312,7 +312,7 @@ struct FullDayChartView: View {
             return String(localized: "This strap doesn’t send SpO₂ over Bluetooth. Import a WHOOP export or Health Connect to see it.")
         }
         if ownedOnly, metricUnsupported, metric == .respiration {
-            return String(localized: "This strap sends no raw respiration stream. Your estimated respiratory rate appears on the Health screen.")
+            return String(localized: "This strap sends no raw respiration stream. Your respiratory rate appears on the Health screen.")
         }
         return ownedOnly
             ? String(localized: "Nothing offloaded for this window yet.")

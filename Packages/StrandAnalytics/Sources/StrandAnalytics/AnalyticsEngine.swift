@@ -118,6 +118,8 @@ public enum AnalyticsEngine {
         /// refused-main-night HRV rule use; empty when the day has no main night. Exposed so the `hrv diag`
         /// line can describe the night the #1118 gate actually judged instead of re-deriving it (#2425).
         public let mainNightBlocks: [SleepStageTotals.NightBlock]
+        /// How `daily.respRateBpm` was obtained (source, window counts, quality), for the `resp day=` line.
+        public let respEstimate: RespRateEstimator.Estimate?
 
         public init(daily: DailyMetric, sleepSessions: [SleepSession],
                     cachedSleep: [CachedSleepSession], workouts: [ExerciseSession],
@@ -128,9 +130,11 @@ public enum AnalyticsEngine {
                     sessionMotionByStart: [Int: [Double]] = [:],
                     sessionSleepStateByStart: [Int: [Int]] = [:],
                     detectionFunnel: WorkoutDetector.DetectionFunnel? = nil,
-                    mainNightBlocks: [SleepStageTotals.NightBlock] = []) {
+                    mainNightBlocks: [SleepStageTotals.NightBlock] = [],
+                    respEstimate: RespRateEstimator.Estimate? = nil) {
             self.daily = daily; self.sleepSessions = sleepSessions
             self.mainNightBlocks = mainNightBlocks
+            self.respEstimate = respEstimate
             self.cachedSleep = cachedSleep; self.workouts = workouts
             self.detectionFunnel = detectionFunnel
             self.strain = strain
@@ -313,7 +317,7 @@ public enum AnalyticsEngine {
     /// The night's respiratory rate (breaths/min) from a strap's OWN per-window rate rows, or nil when
     /// the night has too little of it to summarise. Pure → unit-testable, and byte-twinned in Kotlin.
     ///
-    /// This is NOT the RSA estimate `SleepStager.respRateFromRR` computes: these rows are a measurement
+    /// This is NOT the RSA estimate `RespRateEstimator` computes: these rows are a measurement
     /// the device made and NOOP decoded (the Oura ring's 0x6A `breath`, stored in milli-bpm), so the
     /// question is coverage, not method. The night's value is the MEDIAN of the rows that fall inside a
     /// matched in-bed session — the same statistic the ledger this decode was validated with used, and
@@ -866,29 +870,6 @@ public enum AnalyticsEngine {
             hrvTraceSink("hrv nightSummary reported=\(reported) \(refused ? "refused=overCount " : "")wholeNight=\(meanMs(withR)) deepOnly=\(meanMs(deepW)) lastSWS=\(meanMs(lastSws)) nWin=\(withR.count) nDeep=\(deepW.count)")
         }
 
-        // Nightly APPROXIMATE respiratory rate (breaths/min) from the R-R stream via
-        // RSA. WHOOP5 v18 carries no raw resp ADC, so this is an on-device estimate,
-        // NOT a cloud/clinical respiration value. Per matched in-bed session, estimate
-        // over [start, end]; the night's value = median of finite per-session
-        // estimates; nil only when no session yields a finite estimate.
-        //
-        // A DEVICE-MEASURED rate wins over that estimate when the night has one. `vendorResp` carries a
-        // strap's own respiratory-rate rows — today the Oura ring's 0x6A `breath`, one value per sleep
-        // window, computed by the ring's firmware rather than derived here (see `vendorRespRateBpm`).
-        // Preferring it is not a close call: on a ring night the RSA estimate is built from BANKED R-R,
-        // where shuffling or reversing the night returns the same 13.3333 bpm — it carries no breathing
-        // information at all. A WHOOP night passes no `vendorResp`, so it keeps the RSA path verbatim.
-        let respRateDaily: Double? = {
-            if let vendor = Self.vendorRespRateBpm(vendorResp,
-                                                   sessions: matched.map { (start: $0.start, end: $0.end) }) {
-                return vendor
-            }
-            let perSession = matched
-                .map { SleepStager.respRateFromRR(rr, start: $0.start, end: $0.end) }
-                .filter { $0.isFinite }
-            return perSession.isEmpty ? nil : HRVAnalyzer.median(perSession)
-        }()
-
         let sleepStart = matched.map { $0.start }.min()
         let sleepEnd = matched.map { $0.end }.max()
 
@@ -982,6 +963,26 @@ public enum AnalyticsEngine {
             effortMethod: effortMethod,
             funnel: { detectionFunnel = $0 })
 
+        // ── Respiratory rate ──────────────────────────────────────────────────
+        // Precedence: a DEVICE-MEASURED rate (the Oura ring's 0x6A `breath`, see `vendorRespRateBpm`;
+        // its RSA would be built from banked R-R and carry no breathing information) > the R-R
+        // estimate over the matched sleep sessions > only when the day has NO session, the same
+        // estimate over the day's quiet windows (`RespRateEstimator.quietRanges`). A day with a
+        // session never falls back to quiet windows, so a baseline night stays a night.
+        let sessionRanges = matched.map { (start: $0.start, end: $0.end) }
+        let respEstimate: RespRateEstimator.Estimate = {
+            if let vendor = Self.vendorRespRateBpm(vendorResp, sessions: sessionRanges) {
+                return RespRateEstimator.Estimate(rateBpm: vendor, source: .vendor)
+            }
+            if !sessionRanges.isEmpty {
+                return RespRateEstimator.estimate(rr: rr, ranges: sessionRanges, source: .sleep)
+            }
+            let quiet = RespRateEstimator.quietRanges(
+                dayStart: dayStartUtc - tzOffsetSeconds, hr: dayHr ?? hr, gravity: dayGravity ?? gravity,
+                workouts: workouts.map { (start: $0.start, end: $0.end) }, wristOff: wristOff)
+            return RespRateEstimator.estimate(rr: rr, ranges: quiet, source: .quiet)
+        }()
+
         // ── Steps (APPROXIMATE) ───────────────────────────────────────────────
         // step_motion_counter@57 is a CUMULATIVE u16 running counter (it climbs while you move, holds
         // flat when still, and wraps at 65536). The daily total is the SUM of WRAP-AWARE increments of
@@ -1041,7 +1042,7 @@ public enum AnalyticsEngine {
             exerciseCount: workouts.count,
             spo2Pct: nil,
             skinTempDevC: nil,
-            respRateBpm: respRateDaily,
+            respRateBpm: respEstimate.rateBpm,
             steps: stepsTotal,
             activeKcalEst: activeKcalEst,
             spo2Red: nightlySpo2Raw?.red,
@@ -1123,7 +1124,8 @@ public enum AnalyticsEngine {
                          sessionMotionByStart: sessionMotionByStart,
                          sessionSleepStateByStart: sessionSleepStateByStart,
                          detectionFunnel: detectionFunnel,
-                         mainNightBlocks: mainGroup.map { SleepStageTotals.NightBlock(start: $0.start, end: $0.end) })
+                         mainNightBlocks: mainGroup.map { SleepStageTotals.NightBlock(start: $0.start, end: $0.end) },
+                         respEstimate: respEstimate)
     }
 
     /// The R-R rows the always-on `hrv diag` line describes (#2425). Pure. Byte-parity twin of Kotlin

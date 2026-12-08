@@ -1530,7 +1530,7 @@ object IntelligenceEngine {
             // #1331 respiratory diagnostic: log each night's breaths/min (or "nil") so a "respiratory not
             // showing" report is explainable from the strap log — a run of nil nights localises when it
             // stopped. Logging only; no scoring change. The Swift twin exists and emits the same line.
-            dayDiag(respRateLogLine(day, res.daily.respRateBpm, respGateAcc, respGateIntegrity))
+            dayDiag(respRateLogLine(day, res.respEstimate, respGateAcc, respGateIntegrity))
             // ── RHR floor-vs-mean diagnostic (#691) ────────────────────────────────────────────────
             // Make the recurring "NOOP's resting HR reads LOWER than my sleeping-HR app" reports
             // explainable from the strap log instead of a guess. The two numbers measure different
@@ -3813,42 +3813,40 @@ object IntelligenceEngine {
     }
 
     /**
-     * #1331 diagnostic line: the night's computed respiratory rate (breaths/min) or "nil".
-     *
-     * When the rate is nil the line now carries WHY, because "nil" on its own sent an investigation
-     * across two subsystems to find out. The RSA estimate needs per-beat-accurate R-R, so
-     * [HrvAnalyzer.beatValuesAreTrustworthy] refuses a stream whose intervals are not beat-to-beat
-     * measurements — and on a WHOOP 4.0 carrying the #1008/#1118 over-count that gate is what empties
-     * the card, on nearly every night, silently. Printing the fraction beside the boundary turns
-     * "Respiratory: No data" from a mystery into a reading.
-     *
-     * It distinguishes the two cases rather than asserting one: below the boundary the gate refused the
-     * R-R; at or above it the gate passed and the cause is one of the estimator's other exits (too few
-     * beats, too short a span, too coarse a grid), which this deliberately does not guess between.
-     * Omitting [beatAccurate] restores the original one-field line exactly, so a night that never
-     * reached the HRV block reads as it always did.
-     *
-     * Swift twin: `IntelligenceEngine.respRateLogLine`.
+     * #1331 per-day respiratory line: the value plus what produced it - method, source (sleep|quiet),
+     * accepted/analysed windows and median quality, and any ranges the banked-stream gate refused.
+     * On a nil day the main night's beat-accuracy and R-R integrity are appended as measurements; the
+     * line names no cause it did not observe. Swift twin: `IntelligenceEngine.respRateLogLine`.
      */
     internal fun respRateLogLine(
         day: String,
-        respRateBpm: Double?,
+        estimate: RespRateEstimator.Estimate?,
         beatAccurate: Double? = null,
         rrIntegrity: String? = null,
     ): String {
-        val base = "resp day=$day rpm=${respRateBpm?.let { String.format(Locale.US, "%.1f", it) } ?: "nil"}"
-        if (respRateBpm != null || beatAccurate == null) return base
-        // "NaN" explicitly rather than via %.2f: the JVM renders a non-finite as "NaN" and C-style
-        // %f renders it "nan", so leaving it to the formatter would make the twin lines differ on
-        // exactly the input the gate treats specially. One spelling, chosen here, on both platforms.
-        val acc = if (beatAccurate.isNaN()) "NaN" else String.format(Locale.US, "%.2f", beatAccurate)
-        val gate = String.format(Locale.US, "%.2f", HrvAnalyzer.BEAT_ACCURACY_MIN_FRACTION)
-        val integrity = rrIntegrity ?: "unknown"
-        return if (beatAccurate < HrvAnalyzer.BEAT_ACCURACY_MIN_FRACTION) {
-            "$base beatAccurate=$acc<$gate rrIntegrity=$integrity — RSA gate refused the R-R"
-        } else {
-            "$base beatAccurate=$acc>=$gate rrIntegrity=$integrity — gate passed, cause is elsewhere"
+        // Round half-up first: %f and the JVM break ties differently. Inputs are non-negative.
+        val fmt = { v: Double?, digits: Int ->
+            val scale = if (digits == 1) 10.0 else 100.0
+            v?.let {
+                val scaled = it * scale
+                val down = kotlin.math.floor(scaled)
+                val rounded = if (scaled - down >= 0.5) down + 1.0 else down
+                String.format(Locale.US, "%.${digits}f", rounded / scale)
+            } ?: "nil"
         }
+        var line = "resp day=$day rpm=${fmt(estimate?.rateBpm, 1)}"
+        if (estimate == null) return line
+        if (estimate.source == RespRateEstimator.Source.VENDOR) return "$line method=vendor source=sleep"
+        val total = estimate.windowsAccepted + estimate.windowsRejected
+        line += " method=lomb-scargle source=${estimate.source.raw}" +
+            " windows=${estimate.windowsAccepted}/$total quality=${fmt(estimate.quality, 2)}"
+        if (estimate.bankedRanges > 0) line += " bankedRanges=${estimate.bankedRanges}"
+        if (estimate.rateBpm == null && beatAccurate != null) {
+            // "NaN" explicitly: the JVM and C-style %f spell a non-finite differently.
+            val acc = if (beatAccurate.isNaN()) "NaN" else fmt(beatAccurate, 2)
+            line += " nightBeatAccurate=$acc rrIntegrity=${rrIntegrity ?: "unknown"}"
+        }
+        return line
     }
 
     /**

@@ -2,11 +2,13 @@ import XCTest
 @testable import StrandAnalytics
 import WhoopProtocol
 
-/// Tests SleepStager.respRateFromRR (RSA) on a synthetic R-R series with a KNOWN breathing
+/// Tests `RespRateEstimator` (RSA) on a synthetic R-R series with a KNOWN breathing
 /// frequency. WHOOP5 v18 carries no raw resp ADC, so respiratory rate is derived on-device
 /// from the R-R stream via respiratory sinus arrhythmia; this pins that the estimator recovers
 /// a planted breathing rate and returns NaN on too-little data (honest no-data). The value is
-/// an APPROXIMATE on-device estimate, not cloud/clinical respiration. Mirrors the Android
+/// an APPROXIMATE on-device estimate, not cloud/clinical respiration. The expected rates and the
+/// banked-stream refusals are unchanged from the peak-picking estimator this replaced; only the method
+/// behind them differs. Mirrors the Android
 /// RespRateRsaTest vectors value-for-value.
 final class RespRateRsaTests: XCTestCase {
 
@@ -26,9 +28,9 @@ final class RespRateRsaTests: XCTestCase {
             rows.append(RRInterval(ts: start + Int(tSec), rrMs: Int(rrMs)))
         }
         let end = start + Int(tSec)
-        let est = SleepStager.respRateFromRR(rows, start: start, end: end)
+        let est = respRateFromRR(rows, start: start, end: end)
         XCTAssertTrue(est.isFinite, "expected finite resp estimate, got \(est)")
-        // RSA peak-pick should land within ~3 bpm of the true 15 breaths/min.
+        // The spectral peak should land within ~3 bpm of the true 15 breaths/min.
         XCTAssertEqual(est, 15.0, accuracy: 3.0)
     }
 
@@ -50,7 +52,7 @@ final class RespRateRsaTests: XCTestCase {
             rows.append(RRInterval(ts: start + Int(tSec), rrMs: Int(rrMs)))
         }
         let end = start + Int(tSec)
-        let est = SleepStager.respRateFromRR(rows, start: start, end: end)
+        let est = respRateFromRR(rows, start: start, end: end)
         XCTAssertTrue(est.isFinite, "expected finite resp estimate, got \(est)")
         // Must land on the true 11 breaths/min, well below the ~20-21 doubling in #958.
         XCTAssertEqual(est, 11.0, accuracy: 2.0)
@@ -76,7 +78,7 @@ final class RespRateRsaTests: XCTestCase {
             rows.append(RRInterval(ts: start + (beat / 6), rrMs: Int(rrMs)))
             beat += 1
         }
-        let est = SleepStager.respRateFromRR(rows, start: start, end: start + 600)
+        let est = respRateFromRR(rows, start: start, end: start + 600)
         XCTAssertTrue(est.isNaN, "batched (non-beat-accurate) timestamps must gate to NaN, got \(est)")
     }
 
@@ -109,14 +111,13 @@ final class RespRateRsaTests: XCTestCase {
         XCTAssertFalse(HRVAnalyzer.beatValuesAreTrustworthy(beatAccurateFraction: fraction),
                        "fixture must be banked; measured fraction \(fraction)")
         // The shipped path refuses it — which is the whole point.
-        XCTAssertTrue(SleepStager.respRateFromRR(rows, start: start, end: start + 900).isNaN)
+        XCTAssertTrue(respRateFromRR(rows, start: start, end: start + 900).isNaN)
     }
 
-    /// The gate and #977's splice skip catch OPPOSITE banking geometries, so neither subsumes the other.
+    /// The gate and the #977 burst cut catch OPPOSITE banking geometries, so neither subsumes the other.
     /// This pins the half that only the gate can catch: banking that COMPRESSES time (6 beats stamped
-    /// inside one second) never produces a wall-clock gap above `rsaGapToleranceS`, so no window ever
-    /// looks spliced. On the real ring the geometry is the other one — records TILE time, every record
-    /// boundary reads as a splice — which is why both protections are kept.
+    /// inside one second) never produces a wall-clock gap above `rsaGapToleranceS`, so the series is
+    /// never cut. On the real ring the geometry is the other one — records TILE time.
     func testCompressedBankingProducesNoSplicesSoOnlyTheGateCatchesIt() {
         let breathHz = 0.25, baseRrMs = 1000.0, ampMs = 40.0
         let start = 1_700_000_000
@@ -138,7 +139,7 @@ final class RespRateRsaTests: XCTestCase {
         }
         XCTAssertLessThan(maxOverrun, SleepStager.rsaGapToleranceS,
                           "compressed banking must not register as a splice, else this proves nothing")
-        XCTAssertTrue(SleepStager.respRateFromRR(rows, start: start, end: start + 600).isNaN)
+        XCTAssertTrue(respRateFromRR(rows, start: start, end: start + 600).isNaN)
     }
 
     /// KNOWN LIMITATION, pinned deliberately so the next person does not walk into it.
@@ -147,8 +148,9 @@ final class RespRateRsaTests: XCTestCase {
     /// TRANSPORT artifact and is trivially repairable: give each beat in a record `recordTs + cumsum` of
     /// that record's own intervals and the stream looks beat-accurate again. Measured on the two real
     /// Oura nights (2026-08-07), re-timing moves `beatAccurateFraction` 0.0246 / 0.0235 -> 0.875 / 0.863,
-    /// so it sails through this gate AND through #977's splice skip — and the estimate it then yields is
-    /// still 13.3333 bpm, still unchanged when the R-R values are shuffled. Re-timing repairs the axis;
+    /// so it sails through this gate AND the #977 burst cut — and the peak picker this replaced then read
+    /// 13.3333 bpm, unchanged when the R-R values were shuffled (the spectral estimator's significance
+    /// test is a second defence, pinned below). Re-timing repairs the axis;
     /// it does not repair the VALUES, which is where the fault actually is.
     ///
     /// So: a well-intentioned decoder change that distributes beat timestamps within a record would
@@ -191,6 +193,8 @@ final class RespRateRsaTests: XCTestCase {
                       "re-timing is expected to DEFEAT this gate (measured 0.875/0.863 on real nights); "
                       + "got \(retimedFraction). If this now fails, the decoder changed and the gate "
                       + "must be re-based on provenance, not on timestamp shape.")
+        // NEW: these values carry no breathing modulation, and the spectral estimator says so.
+        XCTAssertTrue(respRateFromRR(retimed, start: start, end: start + 900).isNaN)
     }
 
     func testRespRateFromRRTooFewBeatsIsNaN() {
@@ -200,7 +204,7 @@ final class RespRateRsaTests: XCTestCase {
             RRInterval(ts: start + 2, rrMs: 1000),
             RRInterval(ts: start + 3, rrMs: 1000),
         ]
-        XCTAssertTrue(SleepStager.respRateFromRR(rows, start: start, end: start + 10).isNaN)
-        XCTAssertTrue(SleepStager.respRateFromRR([], start: start, end: start + 10).isNaN)
+        XCTAssertTrue(respRateFromRR(rows, start: start, end: start + 10).isNaN)
+        XCTAssertTrue(respRateFromRR([], start: start, end: start + 10).isNaN)
     }
 }

@@ -48,13 +48,12 @@ private val LIMIT_ROWS: List<LimitRow> = listOf(
     LimitRow(R.string.l10n_noop_limitations_screen_hrv_rmssd_3688097d, LimitState.FULL, LimitState.FULL),
     LimitRow(R.string.l10n_noop_limitations_screen_sleep_staging_1156bd96, LimitState.FULL, LimitState.FULL),
     LimitRow(R.string.l10n_noop_limitations_screen_recovery_strain_6a775411, LimitState.FULL, LimitState.FULL),
-    // PARTIAL on BOTH generations: the displayed respiratory rate is always SleepStager.respRateFromRR
-    // — an on-device RSA estimate off the R-R stream, which is what PARTIAL means — computed with NO
-    // family branch (AnalyticsEngine respRateDaily). The 5.0/MG v18 wire carries no respiratory channel
-    // (Whoop5HistoricalDecodeTest pins resp_rate_raw null); the 4.0 v24 layout DOES carry resp_rate_raw,
-    // but it is a raw ADC stored unconverted (schema: "resp rate computed server-side") and never shown.
-    // Neither is "read live off the strap" (FULL) — also why an over-counted-R-R 4.0 night (#1331) blanks
-    // it. Twin of the Swift NoopLimitationsView row.
+    // PARTIAL on BOTH generations: the rate is computed on-device from beat-to-beat timing
+    // (RespRateEstimator: a Lomb-Scargle spectrum of R-R over sleep, or over still, low-HR stretches on a
+    // day with no sleep session), with NO family branch. The 5.0/MG v18 wire carries no respiratory channel
+    // (Whoop5HistoricalDecodeTest pins resp_rate_raw null); the 4.0 v24 resp_rate_raw is a raw ADC stored
+    // unconverted and never shown. Neither is read live off the strap (FULL), and a night whose R-R is
+    // too sparse, too noisy or badly over-counted (#1331) stays blank. Twin of the Swift NoopLimitationsView row.
     LimitRow(R.string.today_driver_respiratory, LimitState.PARTIAL, LimitState.PARTIAL),
     LimitRow(R.string.l10n_noop_limitations_screen_stress_on_device_014795e4, LimitState.FULL, LimitState.FULL),
     LimitRow(R.string.l10n_noop_limitations_screen_workout_detection_d2e39dc3, LimitState.FULL, LimitState.FULL),

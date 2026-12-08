@@ -1,80 +1,66 @@
 package com.noop.analytics
 
+import com.noop.analytics.RespRateEstimator.Estimate
+import com.noop.analytics.RespRateEstimator.Source
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * Pins the resp diagnostic's nil-reason (#1331). Swift twin: `RespRateLogLineTests`.
+ * Pins the per-day resp diagnostic (#1331). Swift twin: `RespRateLogLineTests`.
  *
- * The line exists because "rpm=nil" alone cost a cross-subsystem investigation to explain: on a WHOOP
- * 4.0 the RSA beat-accuracy gate empties the card on nearly every night, and nothing said so.
+ * CHANGED EXPECTATIONS: the line used to be `rpm=` alone for a value, and to infer a cause from the main
+ * night's beat-accuracy for a nil. The estimator now reports what it did itself.
  */
 class RespRateLogLineTest {
 
+    private fun line(e: Estimate?, beatAccurate: Double? = null, rrIntegrity: String? = null) =
+        IntelligenceEngine.respRateLogLine("2026-08-26", e, beatAccurate, rrIntegrity)
+
     @Test
-    fun `a real rate is unchanged and carries no reason`() {
+    fun aRateCarriesMethodSourceWindowsAndQuality() {
+        val e = Estimate(14.26, Source.SLEEP, windowsAccepted = 40, windowsRejected = 15, quality = 0.714)
         assertEquals(
-            "resp day=2026-08-11 rpm=16.0",
-            IntelligenceEngine.respRateLogLine("2026-08-11", 16.0, 0.52, "crossSecondOverCount"),
+            "resp day=2026-08-26 rpm=14.3 method=lomb-scargle source=sleep windows=40/55 quality=0.71",
+            line(e, 0.9, "plausible"),
         )
     }
 
     @Test
-    fun `nil below the gate names the gate that refused it`() {
+    fun tiesRoundHalfUp() {
+        for ((rate, shown) in listOf(14.25 to "14.3", 14.35 to "14.4", 12.45 to "12.5")) {
+            val e = Estimate(rate, Source.SLEEP, windowsAccepted = 1, quality = 0.125)
+            assertEquals(
+                "resp day=2026-08-26 rpm=$shown method=lomb-scargle source=sleep windows=1/1 quality=0.13",
+                line(e),
+            )
+        }
+    }
+
+    @Test
+    fun aQuietNilCarriesTheMeasurements() {
+        val e = Estimate(null, Source.QUIET, windowsRejected = 3, bankedRanges = 1)
         assertEquals(
-            "resp day=2026-08-26 rpm=nil beatAccurate=0.45<0.50 rrIntegrity=crossSecondOverCount" +
-                " — RSA gate refused the R-R",
-            IntelligenceEngine.respRateLogLine("2026-08-26", null, 0.45, "crossSecondOverCount"),
+            "resp day=2026-08-26 rpm=nil method=lomb-scargle source=quiet windows=0/3 quality=nil" +
+                " bankedRanges=1 nightBeatAccurate=0.45 rrIntegrity=crossSecondOverCount",
+            line(e, 0.45, "crossSecondOverCount"),
         )
     }
 
     @Test
-    fun `nil above the gate says the cause is elsewhere rather than guessing`() {
-        // The estimator has four other NaN exits (beats, span, grid, window). Naming the gate here would
-        // be wrong, so the line says only what it knows.
+    fun nanFractionAndUnknownIntegrity() {
         assertEquals(
-            "resp day=2026-08-26 rpm=nil beatAccurate=0.83>=0.50 rrIntegrity=plausible" +
-                " — gate passed, cause is elsewhere",
-            IntelligenceEngine.respRateLogLine("2026-08-26", null, 0.83, "plausible"),
+            "resp day=2026-08-26 rpm=nil method=lomb-scargle source=sleep windows=0/0 quality=nil" +
+                " nightBeatAccurate=NaN rrIntegrity=unknown",
+            line(Estimate(null, Source.SLEEP), Double.NaN),
         )
     }
 
     @Test
-    fun `a night with no HRV block reads exactly as it always did`() {
-        assertEquals("resp day=2026-08-26 rpm=nil", IntelligenceEngine.respRateLogLine("2026-08-26", null))
-    }
-
-    @Test
-    fun `the boundary itself passes`() {
-        // 0.50 is >= the gate, so it must NOT read as refused — an off-by-one here would blame the gate
-        // for a night it actually admitted.
-        val line = IntelligenceEngine.respRateLogLine("2026-08-26", null, 0.50, "plausible")
+    fun vendorAndMissingEstimate() {
         assertEquals(
-            "resp day=2026-08-26 rpm=nil beatAccurate=0.50>=0.50 rrIntegrity=plausible" +
-                " — gate passed, cause is elsewhere",
-            line,
+            "resp day=2026-08-26 rpm=17.0 method=vendor source=sleep",
+            line(Estimate(17.0, Source.VENDOR)),
         )
-    }
-
-    @Test
-    fun `an unknown integrity is labelled rather than blank`() {
-        assertEquals(
-            "resp day=2026-08-26 rpm=nil beatAccurate=0.45<0.50 rrIntegrity=unknown" +
-                " — RSA gate refused the R-R",
-            IntelligenceEngine.respRateLogLine("2026-08-26", null, 0.45, null),
-        )
-    }
-
-    @Test
-    fun `a NaN fraction reads as passed, mirroring the gate's own NaN convention`() {
-        // beatValuesAreTrustworthy is written as !(f < MIN) precisely so NaN lands on TRUE — "not
-        // measured" must not be silently refused. This line uses the same `<` for the same reason.
-        // Rewriting it as `f >= MIN` would read identically for every real number and flip NaN to
-        // "refused", diverging from the gate it reports on.
-        assertEquals(
-            "resp day=2026-08-26 rpm=nil beatAccurate=NaN>=0.50 rrIntegrity=plausible" +
-                " — gate passed, cause is elsewhere",
-            IntelligenceEngine.respRateLogLine("2026-08-26", null, Double.NaN, "plausible"),
-        )
+        assertEquals("resp day=2026-08-26 rpm=nil", line(null))
     }
 }

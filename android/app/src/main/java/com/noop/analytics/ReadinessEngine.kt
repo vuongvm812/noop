@@ -114,7 +114,7 @@ object ReadinessEngine {
     private const val respZWatch = 1.5      // raised vs HRV/RHR (was 1.0) to absorb RSA night-to-night noise
     private const val respZBad = 2.0        // raised vs HRV/RHR (was 1.5) so one off-night can't trigger RUNDOWN
     // Single canonical band, owned by the producer so the stored RSA value can't disagree with this
-    // gate (#78): SleepStager.respRateFromRR now NaNs anything outside it before persisting.
+    // gate (#78): RespRateEstimator rejects anything outside it before persisting.
     private val respPlausibleRange = SleepStager.respPlausibleRangeBpm // plausible sleeping RR (bpm)
 
     // MARK: Entry point

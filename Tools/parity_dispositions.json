@@ -1989,6 +1989,54 @@
       "identity_sha256": "502adb5dc16f8a945fa2913023f4cd46716c6d0d2ed8c66aae23547979c9ed79",
       "platform": "swift",
       "rationale": "Reads the start, end and record count of the newest banked ECG reading for the Apple-only Home ECG card. Android has no ECG app layer to show it, so there is no Kotlin reader to mirror; the stored data is unchanged."
+    },
+    {
+      "type": "retired_pair",
+      "kind": "remove-constant-pair",
+      "identity": "Packages/StrandAnalytics/Sources/StrandAnalytics/SleepStager.swift::rsaDetrendWindowS\u0000android/app/src/main/java/com/noop/analytics/SleepStager.kt::rsaDetrendWindowS",
+      "identity_sha256": "2416cc178ff7fafb1cd6c0e6db723e83f7192abae900f70ffa7c562968b2032a",
+      "issue": "vuongvm812/noop#139",
+      "reason": "rsaDetrendWindowS configured the R-R peak picker, which is replaced on both platforms by the Lomb-Scargle estimator in RespRateEstimator. Nothing reads it any more, so both twins are deleted."
+    },
+    {
+      "type": "retired_pair",
+      "kind": "remove-constant-pair",
+      "identity": "Packages/StrandAnalytics/Sources/StrandAnalytics/SleepStager.swift::rsaMaxBreathIntervalS\u0000android/app/src/main/java/com/noop/analytics/SleepStager.kt::rsaMaxBreathIntervalS",
+      "identity_sha256": "e1c95c796c7db81b16efaa191a3fe7de5a99184c0c6793441a62378b0a8c4673",
+      "issue": "vuongvm812/noop#139",
+      "reason": "rsaMaxBreathIntervalS configured the R-R peak picker, which is replaced on both platforms by the Lomb-Scargle estimator in RespRateEstimator. Nothing reads it any more, so both twins are deleted."
+    },
+    {
+      "type": "retired_pair",
+      "kind": "remove-constant-pair",
+      "identity": "Packages/StrandAnalytics/Sources/StrandAnalytics/SleepStager.swift::rsaMinBreathIntervalS\u0000android/app/src/main/java/com/noop/analytics/SleepStager.kt::rsaMinBreathIntervalS",
+      "identity_sha256": "2d26084a27ff72118bdb8c55a78989c3223a817485af1988ab3ff781d27f335e",
+      "issue": "vuongvm812/noop#139",
+      "reason": "rsaMinBreathIntervalS configured the R-R peak picker, which is replaced on both platforms by the Lomb-Scargle estimator in RespRateEstimator. Nothing reads it any more, so both twins are deleted."
+    },
+    {
+      "type": "retired_pair",
+      "kind": "remove-constant-pair",
+      "identity": "Packages/StrandAnalytics/Sources/StrandAnalytics/SleepStager.swift::rsaMinPeakDistanceS\u0000android/app/src/main/java/com/noop/analytics/SleepStager.kt::rsaMinPeakDistanceS",
+      "identity_sha256": "41d55ec3210f191a72f008ba30d780b865b2986025254150b144eb4f7077aa80",
+      "issue": "vuongvm812/noop#139",
+      "reason": "rsaMinPeakDistanceS configured the R-R peak picker, which is replaced on both platforms by the Lomb-Scargle estimator in RespRateEstimator. Nothing reads it any more, so both twins are deleted."
+    },
+    {
+      "type": "retired_pair",
+      "kind": "remove-constant-pair",
+      "identity": "Packages/StrandAnalytics/Sources/StrandAnalytics/SleepStager.swift::rsaResampleHz\u0000android/app/src/main/java/com/noop/analytics/SleepStager.kt::rsaResampleHz",
+      "identity_sha256": "a1ba566246ff11d4c6f9bb7a93984dd4a04f02bfa177eb7d64b31304ea9961c1",
+      "issue": "vuongvm812/noop#139",
+      "reason": "rsaResampleHz configured the R-R peak picker, which is replaced on both platforms by the Lomb-Scargle estimator in RespRateEstimator. Nothing reads it any more, so both twins are deleted."
+    },
+    {
+      "type": "retired_pair",
+      "kind": "remove-constant-pair",
+      "identity": "Packages/StrandAnalytics/Sources/StrandAnalytics/SleepStager.swift::rsaWindowS\u0000android/app/src/main/java/com/noop/analytics/SleepStager.kt::rsaWindowS",
+      "identity_sha256": "b9ebb1d976887784928d5c3275fb5ce7aa72f4a1e1e51b96538e91204c01b4c7",
+      "issue": "vuongvm812/noop#139",
+      "reason": "rsaWindowS configured the R-R peak picker, which is replaced on both platforms by the Lomb-Scargle estimator in RespRateEstimator. Nothing reads it any more, so both twins are deleted."
     }
   ]
 }
