@@ -13,6 +13,9 @@ import WhoopStore
 /// the generic metric series ("hrv_snapshot", source "manual-hrv") so it sits beside every other
 /// source for the explorer/trends.
 ///
+/// On an MG with the ECG opt-in the sheet also offers the clasp (`ClaspHrvPanel`), which computes from the
+/// banked ECG instead and saves under its own source.
+///
 /// The live ingest uses the shared `onRRPackets` observer; the capture buffer is uncapped (unlike
 /// Breathe's rolling 30) because the analysis wants every clean beat. The window is a monotonic
 /// 60-second deadline — countdown display and ingest cutoff both derive from it.
@@ -23,6 +26,12 @@ struct HRVSnapshotView: View {
 
     /// Optional dismissal hook when presented as a sheet (Live → "Take an HRV reading").
     var onClose: (() -> Void)? = nil
+
+    @Environment(\.scenePhase) private var scenePhase
+    @AppStorage(PuffinExperiment.ecgKey) private var ecgOptIn = false
+    @StateObject private var clasp = ClaspHrvController()
+    @State private var useClasp = false
+    @State private var choseSource = false
 
     /// Where the live R-R is coming from, so the methodology caveat is honest (#537): a WHOOP 5/MG
     /// derives R-R from the optical pulse signal (noisier) while a WHOOP 4 / chest strap is electrical
@@ -68,15 +77,39 @@ struct HRVSnapshotView: View {
 
     private var bonded: Bool { live.bonded }
 
+    /// The Today ECG card's gates, for starting a capture now.
+    private var claspGate: EcgHomeCardLogic.CaptureButton {
+        let active = model.deviceRegistry?.devices.first { $0.status == .active }
+        return EcgHomeCardLogic.captureButton(
+            isActiveWhoop: active.map(SourceCoordinator.isWhoop) ?? false,
+            isMG: model.isWhoop5MG,
+            optIn: ecgOptIn,
+            mayBeRunning: false,
+            testCentre: TestCentre.active(.connection),
+            connected: live.connected,
+            encryptedBond: live.encryptedBond)
+    }
+
+    /// A reading in progress keeps its panel even if a gate drops, so Cancel stays reachable.
+    private var showsClasp: Bool {
+        useClasp && (HrvReadingEntry.offersClasp(claspGate) || clasp.state != .idle)
+    }
+
     var body: some View {
         ScreenScaffold(title: "HRV Reading",
                        subtitle: "A still, seated snapshot of your heart-rate variability") {
             statusRow
-            captureCard
-            controlRow
-            if phase == .done, let result { resultCard(result) }
-            methodologyCard
-            if !bonded { notBondedHint }
+            if HrvReadingEntry.offersClasp(claspGate) { sourcePicker }
+            if showsClasp {
+                ClaspHrvPanel(controller: clasp, gate: claspGate)
+                methodologyCard
+            } else {
+                captureCard
+                controlRow
+                if phase == .done, let result { resultCard(result) }
+                methodologyCard
+                if !bonded { notBondedHint }
+            }
         }
         // rrSeq-keyed: equal consecutive packets both count (see RRPacketObserver.swift).
         .onRRPackets(live) { rr in
@@ -87,16 +120,44 @@ struct HRVSnapshotView: View {
             guard phase == .capturing else { return }
             tick()
         }
+        .onAppear(perform: preselectSource)
+        .onChange(of: claspGate) { _ in preselectSource() }
+        .onChange(of: clasp.flow.isActive) { ScreenIdle.keepAwake($0) }
+        .onChange(of: scenePhase) { phase in
+            if phase == .background { clasp.backgrounded() }
+        }
         .onDisappear {
+            clasp.cancel()
             ScreenIdle.keepAwake(false)
         }
+    }
+
+    /// Clasp when it can start now, until the user picks; the strap may identify itself after the sheet opens.
+    private func preselectSource() {
+        guard let preselected = HrvReadingEntry.preselection(claspGate, userChose: choseSource,
+                                                             wristIdle: phase == .idle,
+                                                             clasp: clasp.state) else { return }
+        useClasp = preselected
+    }
+
+    private var sourcePicker: some View {
+        Picker("Reading source", selection: Binding(get: { useClasp }, set: { picked in
+            choseSource = true
+            clasp.cancel()
+            useClasp = picked
+        })) {
+            Text("Wrist (optical)").tag(false)
+            Text("Clasp (ECG)").tag(true)
+        }
+        .pickerStyle(.segmented)
+        .disabled(phase == .capturing || clasp.flow.isActive)
     }
 
     // MARK: - Status row
 
     private var statusRow: some View {
         HStack(spacing: 10) {
-            switch phase {
+            switch showsClasp ? claspPhase : phase {
             case .idle:
                 StatePill("Ready", tone: .neutral)
             case .capturing:
@@ -124,6 +185,14 @@ struct HRVSnapshotView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Close HRV reading")
             }
+        }
+    }
+
+    private var claspPhase: Phase {
+        switch clasp.state {
+        case .idle, .failed: return .idle
+        case .liveCapture, .stopping, .syncing, .analysing: return .capturing
+        case .result: return .done
         }
     }
 
@@ -310,34 +379,14 @@ struct HRVSnapshotView: View {
                     }
                 } else {
                     HStack(spacing: NoopMetrics.gap) {
-                        metricTile("RMSSD", Self.format(result.rmssd, "%.0f"), "ms", StrandPalette.metricPurple)
-                        metricTile("SDNN", Self.format(result.sdnn, "%.0f"), "ms", StrandPalette.restBright)
-                        metricTile(String(localized: "Mean HR"), Self.format(Self.meanHR(meanNN: result.meanNN), "%.0f"), "bpm", StrandPalette.metricRose)
-                        metricTile(String(localized: "Beats"), "\(result.nClean)", String(localized: "used"), StrandPalette.metricCyan)
+                        HrvMetricTile(label: "RMSSD", value: Self.format(result.rmssd, "%.0f"), unit: "ms", accent: StrandPalette.metricPurple)
+                        HrvMetricTile(label: "SDNN", value: Self.format(result.sdnn, "%.0f"), unit: "ms", accent: StrandPalette.restBright)
+                        HrvMetricTile(label: String(localized: "Mean HR"), value: Self.format(Self.meanHR(meanNN: result.meanNN), "%.0f"), unit: "bpm", accent: StrandPalette.metricRose)
+                        HrvMetricTile(label: String(localized: "Beats"), value: "\(result.nClean)", unit: String(localized: "used"), accent: StrandPalette.metricCyan)
                     }
                 }
             }
         }
-    }
-
-    private func metricTile(_ label: String, _ value: String, _ unit: String, _ accent: Color) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(label.uppercased()).strandOverline()
-            Spacer(minLength: 6)
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(value)
-                    .font(StrandFont.number(24))
-                    .foregroundStyle(accent)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-                Text(unit)
-                    .font(StrandFont.caption)
-                    .foregroundStyle(StrandPalette.textTertiary)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(NoopPanelSurface(tint: accent, cornerRadius: 10))
     }
 
     // MARK: - Methodology
@@ -350,11 +399,17 @@ struct HRVSnapshotView: View {
         StrandCard(tint: StrandPalette.restColor) {
             VStack(alignment: .leading, spacing: 8) {
                 Text("How this is measured").strandOverline()
-                Text("A 60-second snapshot of your beat-to-beat (R-R) intervals from the strap, cleaned (range and ectopic-beat filtering) before computing RMSSD the same way your overnight HRV is computed.")
+                Group {
+                    if showsClasp {
+                        Text("A 60-second ECG from the clasp. After the sync, beats are found in the usable stretches of the banked waveform, cleaned (range and ectopic-beat filtering), then RMSSD and SDNN are computed.")
+                    } else {
+                        Text("A 60-second snapshot of your beat-to-beat (R-R) intervals from the strap, cleaned (range and ectopic-beat filtering) before computing RMSSD the same way your overnight HRV is computed.")
+                    }
+                }
                     .font(StrandFont.footnote)
                     .foregroundStyle(StrandPalette.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(SpotHrvReading.caveatFor(source))
+                Text(SpotHrvReading.caveatFor(showsClasp ? .ecgClasp : source))
                     .font(StrandFont.footnote)
                     .foregroundStyle(StrandPalette.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -527,4 +582,78 @@ enum HRVSnapshot {
     /// Source id this manual reading is stored under — its own source so it sits beside WHOOP / Apple
     /// for the per-source explorer, exactly like the other manual/imported sources.
     static let sourceId = "manual-hrv"
+    /// Source id of an ECG clasp reading, kept apart from the wrist one.
+    static let ecgSourceId = "ecg-clasp"
+}
+
+/// One figure of a finished reading.
+struct HrvMetricTile: View {
+    let label: String
+    let value: String
+    let unit: String
+    let accent: Color
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(label.uppercased()).strandOverline()
+            Spacer(minLength: 6)
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(value)
+                    .font(StrandFont.number(24))
+                    .foregroundStyle(accent)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                Text(unit)
+                    .font(StrandFont.caption)
+                    .foregroundStyle(StrandPalette.textTertiary)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(NoopPanelSurface(tint: accent, cornerRadius: 10))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The reading sheet for an entry point that has no strap model at hand (Today).
+struct HRVReadingSheet: View {
+    let onClose: () -> Void
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var live: LiveState
+    @AppStorage("selectedWhoopModel") private var selectedModelRaw = WhoopModel.whoop4.rawValue
+
+    var body: some View {
+        HRVSnapshotView(onClose: onClose,
+                        source: WhoopModel(rawValue: selectedModelRaw) == .whoop5mg ? .opticalPPG : .chestStrap)
+        #if os(macOS)
+            .frame(minWidth: 480, minHeight: 640)
+        #endif
+            // The reading needs live R-R, and Today holds no claim on that stream the way Live does. One
+            // claim per appearance; a new connection or bond only re-arms it.
+            .onAppear { model.startRealtimeHR() }
+            .onDisappear { model.stopRealtimeHR() }
+            .onChange(of: live.bonded) { _ in model.rearmRealtimeIfWanted() }
+            .onChange(of: live.connected) { _ in model.rearmRealtimeIfWanted() }
+    }
+}
+
+/// The small capture button on a Today HRV tile, card or cell. Its tap target is its own, so the surface
+/// under it still opens the details.
+struct HrvCaptureButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "waveform.badge.plus")
+                .font(StrandFont.caption)
+                .foregroundStyle(StrandPalette.accent)
+                .padding(7)
+                .background(StrandPalette.surfaceInset, in: Circle())
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(String(localized: "Take an HRV reading"))
+    }
 }

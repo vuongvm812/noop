@@ -499,6 +499,15 @@ const val HRV_SNAPSHOT_METRIC_KEY = "hrv_snapshot"
  */
 const val HRV_SNAPSHOT_SOURCE_ID = "manual-hrv"
 
+/** Source id of an ECG clasp reading, kept apart from the wrist one. Read here; only Apple writes it today. */
+const val HRV_SNAPSHOT_ECG_SOURCE_ID = "ecg-clasp"
+
+/** The Explore title of each spot HRV source. */
+internal val hrvReadingTitles: Map<String, Int> = mapOf(
+    HRV_SNAPSHOT_SOURCE_ID to R.string.explore_metric_hrv_reading_wrist,
+    HRV_SNAPSHOT_ECG_SOURCE_ID to R.string.explore_metric_hrv_reading_ecg,
+)
+
 /**
  * Whole seconds left for a monotonic elapsed time, never negative. Mirrors
  * HRVSnapshotView.remainingSeconds.

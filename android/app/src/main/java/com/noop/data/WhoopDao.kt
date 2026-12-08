@@ -713,6 +713,14 @@ interface WhoopDao : DeviceRegistryDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertEcgCapture(row: EcgCaptureEntity)
 
+    /** Rows changed: 0 when the capture is gone or no longer holds [recordCount] records. */
+    @Query(
+        "UPDATE ecgCapture SET hrvRmssd = :rmssd, hrvSdnn = :sdnn, hrvBeats = :beats " +
+            "WHERE deviceId = :deviceId AND startTs = :startTs AND recordCount = :recordCount"
+    )
+    suspend fun updateEcgHrv(deviceId: String, startTs: Long, recordCount: Int, rmssd: Double, sdnn: Double,
+        beats: Int): Int
+
     @Query("DELETE FROM ecgCapture WHERE deviceId = :deviceId AND startTs = :startTs")
     suspend fun deleteEcgCapture(deviceId: String, startTs: Long)
 

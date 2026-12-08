@@ -72,6 +72,7 @@ struct LiquidTodayView: View {
     @State private var weightLog: [WeightLog.Entry] = []
     @State private var weightHealth: [WeightLog.Entry] = []
     @State private var showWeightLog = false
+    @State private var showHrvReading = false
     /// #57: today's stress for the Key Metrics Stress tile, from the same `StressTodayLoader` the Stress
     /// screen's summary card reads.
     @State private var stressReading: StressToday.Reading?
@@ -507,6 +508,9 @@ struct LiquidTodayView: View {
                 if Task.isCancelled { return }
                 await refreshLiveStress()
             }
+        }
+        .sheet(isPresented: $showHrvReading) {
+            HRVReadingSheet(onClose: { showHrvReading = false })
         }
         .sheet(isPresented: $showWeightLog) {
             WeightLogSheet(unitSystem: unitSystem, onClose: { showWeightLog = false })
@@ -1071,9 +1075,13 @@ struct LiquidTodayView: View {
             cardLink(.metric("vitality"), title: card.title, sub: card.subtitle,
                      value: intText(vitality), tint: liquidPurple, frac: frac(vitality))
         case .hrv:
-            cardLink(.metric("hrv"), title: card.title, sub: card.subtitle,
-                     value: unitText(displayDay?.avgHrv, card.unit), tint: StrandPalette.metricCyan,
-                     frac: fracOver(displayDay?.avgHrv, 120))
+            // Beside the row, not over it: the row's tap still opens the details.
+            HStack(spacing: 8) {
+                cardLink(.metric("hrv"), title: card.title, sub: card.subtitle,
+                         value: unitText(displayDay?.avgHrv, card.unit), tint: StrandPalette.metricCyan,
+                         frac: fracOver(displayDay?.avgHrv, 120))
+                HrvCaptureButton { showHrvReading = true }
+            }
         case .restingHr:
             cardLink(.metric("rhr"), title: card.title, sub: card.subtitle,
                      value: unitText(displayDay?.restingHr.map(Double.init), card.unit),
@@ -1678,6 +1686,12 @@ struct LiquidTodayView: View {
                     .buttonStyle(.plain)
             } else {
                 tile
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            if let key, HrvReadingEntry.hasCaptureButton(metricKey: key) {
+                HrvCaptureButton { showHrvReading = true }
+                    .padding(6)
             }
         }
     }

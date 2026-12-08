@@ -25,6 +25,8 @@ struct MetricDescriptor: Identifiable, Hashable {
         case "garmin-import", "garmin-cloud": return "Garmin"
         case "nutrition-csv": return String(localized: "Nutrition")
         case "noop-mood":    return String(localized: "Mood")
+        case HRVSnapshot.sourceId:    return String(localized: "Wrist reading")
+        case HRVSnapshot.ecgSourceId: return String(localized: "ECG clasp")
         default:             return "Whoop"   // "my-whoop" + on-device computed sources
         }
     }
@@ -133,6 +135,10 @@ enum MetricCatalog {
         d("race_pred_10k_s", String(localized: "NOOP 10K prediction"), "Heart", "s", "my-whoop", "stopwatch", 0, false),
         d("race_pred_half_s", String(localized: "NOOP half marathon prediction"), "Heart", "s", "my-whoop", "stopwatch", 0, false),
         d("race_pred_marathon_s", String(localized: "NOOP marathon prediction"), "Heart", "s", "my-whoop", "stopwatch", 0, false),
+
+        // Spot HRV readings, one entry per way of taking them; never merged with the overnight "hrv".
+        d(HRVSnapshot.metricKey, String(localized: "HRV reading (wrist)"), "Heart", "ms", HRVSnapshot.sourceId, "waveform.path", 0, true),
+        d(HRVSnapshot.metricKey, String(localized: "HRV reading (ECG clasp)"), "Heart", "ms", HRVSnapshot.ecgSourceId, "waveform.path.ecg", 0, true),
 
         // ── Charge (was Recovery)
         d("recovery", String(localized: "Charge"), "Charge", "%", "my-whoop", "heart.circle", 0, true,

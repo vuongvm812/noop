@@ -341,6 +341,7 @@ struct TodayView: View {
     @State private var weightLog: [WeightLog.Entry] = []
     @State private var weightHealth: [WeightLog.Entry] = []
     @State private var showWeightLog = false
+    @State private var showHrvReading = false
     @State private var vitalityToday: Double?
     /// #1505: whether this strap's R-R is read under the WHOOP 5 single-transport unit policy, plus the
     /// two local days that bound the era it could not score: the first day it banked ANY beat, and the
@@ -1666,6 +1667,9 @@ struct TodayView: View {
         // hosts). Presented from Today so a WHOOP 4.0 user can calibrate from where the "est." caption shows.
         .sheet(isPresented: $showWeightLog) {
             WeightLogSheet(unitSystem: unitSystem, onClose: { showWeightLog = false })
+        }
+        .sheet(isPresented: $showHrvReading) {
+            HRVReadingSheet(onClose: { showHrvReading = false })
         }
         .sheet(isPresented: $showStepsCalibration) {
             StepsCalibrationSheet(repo: repo, onClose: { showStepsCalibration = false })
@@ -4013,6 +4017,11 @@ struct TodayView: View {
             Button { showWeightLog = true } label: { tile.contentShape(Rectangle()) }
                 .buttonStyle(.plain)
                 .accessibilityHint(Text("Log your weight"))
+        case .hrv:
+            tile.overlay(alignment: .topTrailing) {
+                HrvCaptureButton { showHrvReading = true }
+                    .padding(6)
+            }
         default:
             tile
         }

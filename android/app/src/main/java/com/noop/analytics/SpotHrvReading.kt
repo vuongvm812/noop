@@ -37,6 +37,9 @@ object SpotHrvReading {
         /** WHOOP 4 or a chest strap (e.g. Polar H10) over the standard 0x2A37 profile — electrical R-R. */
         CHEST_STRAP,
 
+        /** The WHOOP MG's ECG clasp: R-R from the banked ECG waveform. */
+        ECG_CLASP,
+
         /** Source not known (generic / unspecified strap). */
         UNKNOWN,
     }
@@ -95,9 +98,15 @@ object SpotHrvReading {
     /**
      * Honest, source-aware caveat for a spot reading. Plain text, US-neutral, no em-dashes. Always
      * states the two universal limits (a 60 s spot is not the overnight baseline; it needs enough clean
-     * beats) and adds the source-specific noise note for an optical-PPG strap.
+     * beats) and adds the source-specific noise note for an optical-PPG strap. The ECG clasp has its own
+     * text: it is not computed from the strap's R-R stream and is not set beside overnight HRV.
      */
     fun caveatFor(source: Source): String {
+        if (source == Source.ECG_CLASP) {
+            return "From the ECG clasp. This is a 60 s spot reading, not comparable to overnight HRV. " +
+                "Compare it only with other clasp readings taken seated, still, and at a similar time of day. " +
+                "It is not a medical measurement."
+        }
         val base =
             "This is a spot reading over a short, still capture, not your overnight HRV baseline. " +
                 "Take it seated, still, and at a consistent time of day for comparable numbers, and " +
@@ -106,7 +115,7 @@ object SpotHrvReading {
             Source.OPTICAL_PPG ->
                 base + " On a WHOOP 5.0/MG the intervals come from the optical pulse signal, which is " +
                     "noisier than a chest strap, so treat the number as a rough estimate."
-            Source.CHEST_STRAP, Source.UNKNOWN -> base
+            Source.CHEST_STRAP, Source.ECG_CLASP, Source.UNKNOWN -> base
         }
     }
 }

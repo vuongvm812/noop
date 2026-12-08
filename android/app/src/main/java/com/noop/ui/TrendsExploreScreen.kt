@@ -222,6 +222,15 @@ private val knownSeriesMetrics: Map<String, MetricSpec> = mapOf(
         Palette.metricPurple, true, 0),
 )
 
+/** Spot HRV readings: one entry per source, each with its own key so the picker can tell them apart.
+ *  Twin of the two `hrv_snapshot` entries in the macOS MetricCatalog. */
+private val hrvReadingMetrics: Map<String, MetricSpec> = mapOf(
+    HRV_SNAPSHOT_SOURCE_ID to MetricSpec("hrv_snapshot_wrist", uiString(hrvReadingTitles.getValue(HRV_SNAPSHOT_SOURCE_ID)), "ms",
+        uiString(R.string.explore_category_heart), Palette.metricPurple, true, 0),
+    HRV_SNAPSHOT_ECG_SOURCE_ID to MetricSpec("hrv_snapshot_ecg", uiString(hrvReadingTitles.getValue(HRV_SNAPSHOT_ECG_SOURCE_ID)), "ms",
+        uiString(R.string.explore_category_heart), Palette.metricPurple, true, 0),
+)
+
 // MARK: - A loaded series point (day string + value), oldest first.
 
 private data class SeriesPoint(val day: String, val value: Double)
@@ -295,7 +304,12 @@ fun TrendsExploreScreen(vm: AppViewModel) {
         val sourced = listOf(NutritionCsvImporter.SOURCE_ID, MoodStore.MOOD_DEVICE_ID).flatMap { src ->
             runCatching { vm.repo.metricKeys(src) }.getOrDefault(emptyList()).map { it to (src as String?) }
         }
-        extraKeys = strap + sourced
+        val spot = listOf(HRV_SNAPSHOT_SOURCE_ID, HRV_SNAPSHOT_ECG_SOURCE_ID).flatMap { src ->
+            runCatching { vm.repo.metricKeys(src) }.getOrDefault(emptyList())
+                .filter { it == HRV_SNAPSHOT_METRIC_KEY }
+                .map { it to (src as String?) }
+        }
+        extraKeys = strap + sourced + spot
     }
 
     // The full picker: built-ins first, then any extra metricSeries keys not already covered.
@@ -307,7 +321,7 @@ fun TrendsExploreScreen(vm: AppViewModel) {
             .filter { (k, _) -> k !in builtInKeys }
             .distinctBy { (k, src) -> "$src:$k" }
             .map { (k, src) ->
-                val known = knownSeriesMetrics[k]
+                val known = hrvReadingMetrics[src]?.takeIf { k == HRV_SNAPSHOT_METRIC_KEY } ?: knownSeriesMetrics[k]
                 known?.copy(seriesKey = k, seriesSource = src) ?: MetricSpec(
                     key = k,
                     title = k.replace('_', ' ').replaceFirstChar { c -> c.uppercase() },

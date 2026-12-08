@@ -5291,4 +5291,6 @@
     <string name="auto_factor_effect_abs_lower">‘%1$s’ vs ‘%2$s’: %3$s niższe o %4$s (śr. %5$d vs %6$d, n=%7$d vs %8$d).</string>
     <string name="what_affects_today_line">%1$s → %2$s %3$s %4$s</string>
     <string name="backup_newer_schema">Ta kopia zapasowa pochodzi z nowszej wersji NOOP i nie można jej tu przywrócić. Zaktualizuj NOOP, a potem przywróć ją ponownie. Obecne dane pozostały bez zmian.</string>
+    <string name="explore_metric_hrv_reading_wrist">Pomiar HRV (nadgarstek)</string>
+    <string name="explore_metric_hrv_reading_ecg">Pomiar HRV (zapięcie EKG)</string>
 </resources>

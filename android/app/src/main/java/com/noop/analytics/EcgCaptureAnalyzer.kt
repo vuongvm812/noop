@@ -58,7 +58,15 @@ object EcgCaptureAnalyzer {
             val rr = store.ecgReferenceRr(deviceId, start - RR_LEAD_SECONDS, end + RR_TAIL_SECONDS)
             val analysis = EcgCaptureAnalysis.analyze(records, rr)
             val row = row(deviceId, start, end, count, analysis)
-            if (store.saveDerivedEcgCapture(row, overlapping.map { it.startTs })) written += 1
+            if (store.saveDerivedEcgCapture(row, overlapping.map { it.startTs })) {
+                written += 1
+                // The HRV columns describe the row just written, from the same analysis.
+                val hrv = EcgHrv.compute(analysis)
+                if (hrv is EcgHrv.Outcome.Value) {
+                    val r = hrv.reading
+                    store.saveEcgHrv(deviceId, start, count, r.rmssd, r.sdnn, r.beats)
+                }
+            }
         }
         return written
     }

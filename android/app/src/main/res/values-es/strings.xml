@@ -5139,4 +5139,6 @@
     <string name="auto_factor_effect_abs_lower">‘%1$s’ frente a ‘%2$s’: %3$s fue %4$s más bajo (media %5$d vs %6$d, n=%7$d vs %8$d).</string>
     <string name="what_affects_today_line">%1$s → %2$s %3$s %4$s</string>
     <string name="backup_newer_schema">Esta copia de seguridad se creó con una versión más reciente de NOOP y no se puede restaurar aquí. Actualiza NOOP y vuelve a restaurarla. Tus datos actuales no se han modificado.</string>
+    <string name="explore_metric_hrv_reading_wrist">Lectura de VFC (muñeca)</string>
+    <string name="explore_metric_hrv_reading_ecg">Lectura de VFC (cierre ECG)</string>
 </resources>

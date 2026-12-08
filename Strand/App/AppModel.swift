@@ -1267,10 +1267,25 @@ final class AppModel: ObservableObject {
     var isWhoop5MG: Bool { ble.isWhoop5MG }
     /// PERSISTENT strap write, deliberately its own action rather than part of the start flow.
     func ecgSelectWrist(_ wrist: Whoop5Ecg.WristSelection) { ble.ecgSelectWrist(wrist) }
-    func ecgStartCapture() { ble.ecgStartCapture() }
+    /// `reportsResult: false` for the HRV clasp reading, which shows its own progress and result.
+    @discardableResult
+    func ecgStartCapture(reportsResult: Bool = true) -> Bool {
+        let started = ble.ecgStartCapture(reportsResult: reportsResult)
+        if started { ecgStopRetry.cancel() }   // a pending retry must not stop the new capture
+        return started
+    }
     /// `reportsResult: false` for the Settings-toggle path, so switching the experiment off doesn't pop
     /// the Devices result sheet from another screen.
-    func ecgStopCapture(reportsResult: Bool = true) { ble.ecgStopCapture(reportsResult: reportsResult) }
+    @discardableResult
+    func ecgStopCapture(reportsResult: Bool = true) -> Bool { ble.ecgStopCapture(reportsResult: reportsResult) }
+    private lazy var ecgStopRetry = ClaspHrvStopRetry()
+    /// Send the ordinary stop once the strap can be reached, if a capture may still be running by then.
+    func ecgStopWhenReachable() {
+        ecgStopRetry.begin(
+            mayBeRunning: { [weak self] in self?.ecgMayBeRunning ?? false },
+            canReach: { [weak self] in self.map { $0.live.connected && $0.live.bonded } ?? false },
+            stop: { [weak self] in _ = self?.ecgStopCapture(reportsResult: false) })
+    }
     func clearEcgProbe() { ble.clearEcgProbe() }
     /// Live quality, beat count and elapsed time of the capture in progress.
     var ecgLive: EcgLiveMonitor { ble.ecgLive }

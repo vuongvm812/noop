@@ -139,6 +139,21 @@ extension WhoopStore {
         }
     }
 
+    /// Store the ECG HRV result on one capture. Writes nothing, and returns false, when the row is gone or
+    /// no longer holds the `recordCount` records the result was computed from. Repeating it is harmless.
+    /// Kotlin twin: `WhoopRepository.saveEcgHrv`.
+    @discardableResult
+    public func saveEcgHrv(deviceId: String, startTs: Int, recordCount: Int, rmssd: Double, sdnn: Double,
+                           beats: Int) async throws -> Bool {
+        try syncWrite { db in
+            try db.execute(sql: """
+                UPDATE ecgCapture SET hrvRmssd = ?, hrvSdnn = ?, hrvBeats = ?
+                WHERE deviceId = ? AND startTs = ? AND recordCount = ?
+                """, arguments: [rmssd, sdnn, beats, deviceId, startTs, recordCount])
+            return db.changesCount > 0
+        }
+    }
+
     /// The record second of every banked ECG record, ascending. Reads no waveform bytes.
     /// Kotlin twin: `WhoopRepository.ecgRecordTimestamps`.
     public func ecgRecordTimestamps(deviceId: String) async throws -> [Int] {

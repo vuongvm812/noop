@@ -59,6 +59,11 @@ public enum EcgCaptureAnalyzer {
                             analysis: analysis)
             if try await store.saveDerivedEcgCapture(fresh, replacingStartTs: overlapping.map(\.startTs)) {
                 written += 1
+                // The HRV columns describe the row just written, from the same analysis.
+                if case .reading(let hrv) = EcgHrv.compute(analysis) {
+                    try await store.saveEcgHrv(deviceId: deviceId, startTs: start, recordCount: group.count,
+                                               rmssd: hrv.rmssd, sdnn: hrv.sdnn, beats: hrv.beats)
+                }
             }
         }
         return written

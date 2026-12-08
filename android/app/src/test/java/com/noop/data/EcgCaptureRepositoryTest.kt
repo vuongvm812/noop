@@ -78,4 +78,23 @@ class EcgCaptureRepositoryTest {
         assertFalse(repo.saveDerivedEcgCapture(capture(10, 14), listOf(10L)))
         assertEquals(1, writes)
     }
+
+    @Test
+    fun hrvWriteReportsWhetherARowStillMatched() = runBlocking {
+        val calls = mutableListOf<List<Any?>>()
+        var matching = 1
+        val repo = WhoopRepository(
+            dao { name, args ->
+                check(name == "updateEcgHrv") { name }
+                calls.add(args.take(6))
+                matching
+            },
+        )
+        assertTrue(repo.saveEcgHrv("d", 10, 60, 31.5, 40.0, 58))
+        assertTrue(repo.saveEcgHrv("d", 10, 60, 31.5, 40.0, 58))
+        matching = 0
+        assertFalse(repo.saveEcgHrv("d", 10, 61, 31.5, 40.0, 58))
+        assertEquals(listOf<Any?>("d", 10L, 60, 31.5, 40.0, 58), calls.first())
+        assertEquals(calls[0], calls[1])
+    }
 }

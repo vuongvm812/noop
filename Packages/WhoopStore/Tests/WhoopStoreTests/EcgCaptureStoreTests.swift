@@ -81,6 +81,33 @@ final class EcgCaptureStoreTests: XCTestCase {
         XCTAssertEqual(rows, [analysed])
     }
 
+    func testHrvWriteIsIdempotentAndNeedsTheSameBasis() async throws {
+        let store = try await WhoopStore.inMemory()
+        try await store.putCapture(row(startTs: 10, recordCount: 60))
+        let first = try await store.saveEcgHrv(deviceId: "my-whoop", startTs: 10, recordCount: 60,
+                                               rmssd: 31.5, sdnn: 40, beats: 58)
+        let once = try await store.ecgCaptures(deviceId: "my-whoop")
+        let again = try await store.saveEcgHrv(deviceId: "my-whoop", startTs: 10, recordCount: 60,
+                                               rmssd: 31.5, sdnn: 40, beats: 58)
+        let twice = try await store.ecgCaptures(deviceId: "my-whoop")
+        XCTAssertTrue(first)
+        XCTAssertTrue(again)
+        XCTAssertEqual(once, twice)
+        XCTAssertEqual(twice.map(\.hrvRmssd), [31.5])
+        XCTAssertEqual(twice.map(\.hrvSdnn), [40])
+        XCTAssertEqual(twice.map(\.hrvBeats), [58])
+
+        // The row grew since the result was computed, or is gone: nothing is written.
+        let stale = try await store.saveEcgHrv(deviceId: "my-whoop", startTs: 10, recordCount: 59,
+                                               rmssd: 1, sdnn: 1, beats: 1)
+        let missing = try await store.saveEcgHrv(deviceId: "my-whoop", startTs: 11, recordCount: 60,
+                                                 rmssd: 1, sdnn: 1, beats: 1)
+        let after = try await store.ecgCaptures(deviceId: "my-whoop")
+        XCTAssertFalse(stale)
+        XCTAssertFalse(missing)
+        XCTAssertEqual(after, twice)
+    }
+
     func testDeletingADevicesDataRemovesItsCaptures() throws {
         let dbq = try DatabaseQueue()
         try WhoopStore.makeMigrator().migrate(dbq)

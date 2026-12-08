@@ -43,6 +43,19 @@ class EcgCaptureAnalyzerTest {
             put(row, replacingStartTs)
             return true
         }
+        override suspend fun saveEcgHrv(
+            deviceId: String,
+            startTs: Long,
+            recordCount: Int,
+            rmssd: Double,
+            sdnn: Double,
+            beats: Int,
+        ): Boolean {
+            val i = captures.indexOfFirst { it.startTs == startTs && it.recordCount == recordCount }
+            if (i < 0) return false
+            captures[i] = captures[i].copy(hrvRmssd = rmssd, hrvSdnn = sdnn, hrvBeats = beats)
+            return true
+        }
     }
 
     private fun inner(
@@ -103,10 +116,35 @@ class EcgCaptureAnalyzerTest {
         store.captures[0] = store.captures[0].copy(hrvRmssd = 42.0, rhythmAlertedAt = 123)
         EcgCaptureAnalyzer.refresh(store, device, base + 100)
         assertEquals(42.0, store.captures.single().hrvRmssd!!, 0.0)
-        bank(store, 20 until 30)
+        // Still short of the usable seconds a reading needs, so nothing replaces the dropped result.
+        bank(store, 20 until 29)
         EcgCaptureAnalyzer.refresh(store, device, base + 100)
         assertNull(store.captures.single().hrvRmssd)
         assertEquals(123L, store.captures.single().rhythmAlertedAt)
+    }
+
+    @Test
+    fun refreshWritesTheHrvColumnsOfAReadableCapture() = runBlocking {
+        val store = FakeStore()
+        bank(store, 0 until 30)
+        EcgCaptureAnalyzer.refresh(store, device, base + 100)
+        val row = store.captures.single()
+        assertTrue(row.hrvRmssd != null && row.hrvSdnn != null)
+        assertTrue(row.hrvBeats!! >= HrvAnalyzer.MIN_BEATS)
+    }
+
+    @Test
+    fun aRowFromAnOlderAnalysisVersionGetsHrvOnTheNextRefresh() = runBlocking {
+        val store = FakeStore()
+        bank(store, 0 until 30)
+        EcgCaptureAnalyzer.refresh(store, device, base + 100)
+        val current = store.captures.single()
+        store.captures[0] = current.copy(
+            analysisVersion = 1, hrvRmssd = null, hrvSdnn = null, hrvBeats = null, rhythmAlertedAt = 123,
+        )
+        assertEquals(1, EcgCaptureAnalyzer.refresh(store, device, base + 100))
+        assertNotNull(store.captures.single().hrvRmssd)
+        assertEquals(current.copy(rhythmAlertedAt = 123), store.captures.single())
     }
 
     @Test
