@@ -91,8 +91,6 @@ enum WorkoutSource: Equatable {
     // and create no such rows, but the tombstones remain load-bearing for existing databases and suppress
     // a matching confirmation candidate during the transition. (#107/#2187)
 
-    /// UserDefaults key holding the dismissed spans as "startTs:endTs" strings.
-    static let dismissedDefaultsKey = "workouts.dismissedDetected"
 
     /// Parse "startTs:endTs" spans (UserDefaults string array). Malformed / non-positive-width
     /// entries are dropped so a corrupt value can never hide everything.

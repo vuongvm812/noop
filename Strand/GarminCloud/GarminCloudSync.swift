@@ -167,8 +167,7 @@ final class GarminCloudSync: ObservableObject {
                 vo2Error = error
             }
             guard session == sessionGeneration else { return nil }
-            let dismissed = WorkoutSource.parseDismissedSpans(
-                defaults.stringArray(forKey: WorkoutSource.dismissedDefaultsKey) ?? [])
+            let dismissed = WorkoutSource.parseDismissedSpans((try? await store.dismissedWorkoutTokens()) ?? [])
             let summary = try await GarminCloudWriter.persist(activities: activities, vo2: vo2, into: store,
                                                               dismissed: dismissed)
             // Signed out while storing: the rows are in, so still report them, but record nothing.

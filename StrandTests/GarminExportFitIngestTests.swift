@@ -85,8 +85,7 @@ final class GarminExportFitIngestTests: XCTestCase {
 
     func testAnActivityStoresItsRowHeartRateAndPerRecordTrack() async throws {
         let store = try await WhoopStore.inMemory()
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "GarminExportFitIngestTests.\(UUID().uuidString)"))
-        let report = await GarminExportFitIngest.ingest(["run.fit": activity()], store: store, routeDefaults: defaults, utcOffsetS: 0)
+        let report = await GarminExportFitIngest.ingest(["run.fit": activity()], store: store, utcOffsetS: 0)
         XCTAssertEqual(report.counts, ["fit.activity": 1, "workouts": 1])
         let rows = try await store.workouts(deviceId: device, from: 0, to: Int.max / 2, limit: 10)
         XCTAssertEqual(rows.count, 1)
@@ -108,7 +107,6 @@ final class GarminExportFitIngestTests: XCTestCase {
     /// settings kinds are covered by StrandImportTests' `testEveryFitKindIsRoutedOrCountedByReason`).
     func testEveryFitKindIsStoredOrCountedByReason() async throws {
         let store = try await WhoopStore.inMemory()
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "GarminExportFitIngestTests.\(UUID().uuidString)"))
         let privateFile = fit(type: 41) { f in f.def(0, 217, [(0, 1, 0x02)]); f.data(0); f.u8(1) }
         let disruption = fit(type: 79) { f in f.def(0, 500, [(0, 1, 0x02)]); f.data(0); f.u8(0xFF) }
         let noWorkout = fit(type: 4) { f in f.def(0, 18, [(2, 4, 0x86)]); f.data(0); f.u32(1) }
@@ -117,7 +115,7 @@ final class GarminExportFitIngestTests: XCTestCase {
             "run.fit": activity(), "mon.fit": monitoring(), "vo2.fit": vo2max(), "priv.fit": privateFile,
             "disruption.fit": disruption, "settings.fit": settings, "junk.fit": Data(count: 40), "noworkout.fit": noWorkout,
         ]
-        let report = await GarminExportFitIngest.ingest(files, store: store, routeDefaults: defaults, utcOffsetS: 0)
+        let report = await GarminExportFitIngest.ingest(files, store: store, utcOffsetS: 0)
         XCTAssertEqual(report.counts, [
             "fit.activity": 1, "workouts": 1, "fit.monitoring": 1, "fit.metrics": 1,
             "skipped.privateBackup": 1, "skipped.invalidData": 1, "skipped.unsupportedType": 1,
@@ -129,12 +127,11 @@ final class GarminExportFitIngestTests: XCTestCase {
 
     func testReImportingTheSameExportChangesNothing() async throws {
         let store = try await WhoopStore.inMemory()
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "GarminExportFitIngestTests.\(UUID().uuidString)"))
         let files: [String: Data] = ["run.fit": activity(), "mon.fit": monitoring(), "vo2.fit": vo2max()]
-        let first = await GarminExportFitIngest.ingest(files, store: store, routeDefaults: defaults, utcOffsetS: 0)
+        let first = await GarminExportFitIngest.ingest(files, store: store, utcOffsetS: 0)
         let before = try await counts(store)
         let daysBefore = try await store.garminDays(deviceId: device)
-        let second = await GarminExportFitIngest.ingest(files, store: store, routeDefaults: defaults, utcOffsetS: 0)
+        let second = await GarminExportFitIngest.ingest(files, store: store, utcOffsetS: 0)
         let after = try await counts(store)
         let daysAfter = try await store.garminDays(deviceId: device)
         XCTAssertEqual(after, before)

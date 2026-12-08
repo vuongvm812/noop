@@ -9,6 +9,20 @@ class RouteMathTest {
     private val a = RouteMath.LatLng(51.5033, -0.1196)
     private val b = RouteMath.LatLng(51.5007, -0.1246)
 
+    /** Expected string is the Swift encoder's stdout; negative ties round toward positive infinity. */
+    @Test fun encode_matchesTheSwiftOracle() {
+        val points = listOf(
+            RouteMath.LatLng(51.5007, -0.1246), RouteMath.LatLng(-0.000005, -0.000015),
+            RouteMath.LatLng(0.000005, 0.000015), RouteMath.LatLng(-33.856785, 151.215115),
+            RouteMath.LatLng(-33.856785, -151.215115), RouteMath.LatLng(89.999995, -179.999995),
+            RouteMath.LatLng(0.0, 0.0), RouteMath.LatLng(-12.345675, -12.345665),
+        )
+        assertEquals(
+            "kviyHviWjviyHuiWAE|ssmEke}y[?|k{tx@{w}rVn`unD~bidP}fsia@lgjjAjgjjA",
+            RouteMath.encode(points),
+        )
+    }
+
     @Test fun haversine_knownDistance() {
         val d = RouteMath.haversineMeters(a, b)
         assertEquals(451.0, d, 20.0) // within 20 m

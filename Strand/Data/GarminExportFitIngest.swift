@@ -12,12 +12,11 @@ enum GarminExportFitIngest {
     /// Idempotent: workouts upsert by natural key, HR / metrics / days / sleeps by their keys, and a file's
     /// ledger row is keyed on its type, creation time and size. Never throws for a bad file.
     static func ingest(_ files: [String: Data], store: WhoopStore,
-                       routeDefaults: UserDefaults = .standard,
                        utcOffsetS: Int = TimeZone.current.secondsFromGMT(),
-                       log: (String) -> Void = { _ in }) async -> GarminExportFit.Report {
+                       log: (String) -> Void = { _ in },
+                       now: Int = Int(Date().timeIntervalSince1970)) async -> GarminExportFit.Report {
         var report = GarminExportFit.Report()
         let deviceId = GarminExportFit.deviceId
-        let now = Int(Date().timeIntervalSince1970)
         // Sorted so the stored result and the log read the same on every run.
         for path in files.keys.sorted() {
             guard let data = files[path] else { continue }
@@ -29,7 +28,8 @@ enum GarminExportFitIngest {
                     if let kept = try await GarminHistoryIngest.storeActivity(data, deviceId: deviceId, store: store,
                                                                               log: log, label: path) {
                         if let route = kept.route {
-                            RouteStore.store(route, startTs: kept.row.startTs, sport: kept.row.sport, into: routeDefaults)
+                            try await store.setWorkoutRoutes(
+                                [route.stored(startTs: kept.row.startTs, sport: kept.row.sport)])
                         }
                         report.counts[GarminExportFit.keyActivity, default: 0] += 1
                         report.counts[GarminExportFit.keyWorkouts, default: 0] += 1

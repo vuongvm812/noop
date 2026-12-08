@@ -125,7 +125,7 @@ struct AutoWorkoutCard: View {
     }
 
     private func dismiss(_ w: DetectedWorkout) {
-        repo.dismissDetectedSuggestion(w)
+        Task { await repo.dismissDetectedSuggestion(w) }
         handledThisSession = true
         candidate = nil
     }

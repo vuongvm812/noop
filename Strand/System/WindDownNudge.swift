@@ -176,6 +176,27 @@ enum WindDownNudge {
         }
     }
 
+    /// Make the pending triggers match the stored preferences, for values that arrived without going through
+    /// a setter (a restored backup). Never prompts: without permission nothing is scheduled and the stored
+    /// choice is kept.
+    static func rescheduleFromStoredPreferences() {
+        guard isEnabled else {
+            UNUserNotificationCenter.current()
+                .removePendingNotificationRequests(withIdentifiers: [requestId] + perDayRequestIds)
+            return
+        }
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+            Task { @MainActor in
+                switch settings.authorizationStatus {
+                case .authorized, .provisional, .ephemeral:
+                    if isEnabled { schedule() }
+                default:
+                    break
+                }
+            }
+        }
+    }
+
     /// Update the earliest wake time the nudge is derived from, rescheduling if enabled.
     static func setWakeMinutes(_ minutes: Int) {
         UserDefaults.standard.set(min(max(minutes, 0), 24 * 60 - 1), forKey: K.wake)

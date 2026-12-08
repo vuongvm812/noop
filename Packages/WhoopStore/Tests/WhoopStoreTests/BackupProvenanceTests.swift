@@ -10,8 +10,8 @@ final class BackupProvenanceTests: XCTestCase {
         // Same inputs the Kotlin test uses (platform "android") → must produce the identical string.
         XCTAssertEqual(
             BackupManifest.json(appVersion: "10.1.1", appBuild: "221", platform: "android",
-                                schemaVersion: 30, exportedAtMs: 1_723_900_000_000),
-            #"{"appBuild":"221","appVersion":"10.1.1","exportedAt":1723900000000,"platform":"android","schemaVersion":30}"#
+                                schemaId: "30", schemaVersion: 30, exportedAtMs: 1_723_900_000_000),
+            #"{"appBuild":"221","appVersion":"10.1.1","exportedAt":1723900000000,"platform":"android","schemaId":"30","schemaVersion":30}"#
         )
     }
 

@@ -430,6 +430,8 @@ class ProfileStore(private val prefs: SharedPreferences) {
         // `profile.age` key (the whitelist carries an Int, not a Date). A never-touched profile
         // (neither key set) still stays out of the snapshot.
         if (prefs.contains(KEY_DOB) || prefs.contains(KEY_AGE)) out["profile.age"] = age
+        // Epoch seconds on the wire.
+        if (prefs.contains(KEY_DOB)) out["profile.dateOfBirth"] = dateOfBirthMillis / 1000.0
         if (prefs.contains(KEY_SEX)) out["profile.sex"] = sex
         if (prefs.contains(KEY_WEIGHT)) out["profile.weightKg"] = weightKg
         if (prefs.contains(KEY_HEIGHT)) out["profile.heightCm"] = heightCm
@@ -451,6 +453,8 @@ class ProfileStore(private val prefs: SharedPreferences) {
         // re-anchors this device's DOB (clearing any stale local DOB) and then advances on its own —
         // the deterministic twin of the Apple side clearing `profile.dateOfBirth` on apply.
         (values["profile.age"] as? Number)?.let { setAge(it.toInt()) }
+        // The exact birthday, when carried, wins over the date re-anchored from the age.
+        (values["profile.dateOfBirth"] as? Number)?.let { dateOfBirthMillis = (it.toDouble() * 1000).toLong() }
         (values["profile.sex"] as? String)?.let { sex = it }
         (values["profile.weightKg"] as? Number)?.let { weightKg = it.toDouble() }
         (values["profile.heightCm"] as? Number)?.let { heightCm = it.toDouble() }

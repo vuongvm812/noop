@@ -1,6 +1,7 @@
 package com.noop.ui
 
 import com.noop.R
+import androidx.lifecycle.viewModelScope
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -180,7 +181,7 @@ fun AutoWorkoutNudgeCard(
                 // Standard × dismiss → record the window durably so it never re-prompts.
                 IconButton(
                     onClick = {
-                        AutoWorkoutPrefs.dismiss(context, w)
+                        viewModel.viewModelScope.launch { AutoWorkoutPrefs.dismiss(context.applicationContext, w) }
                         handledThisSession = true
                         candidate = null
                     },
@@ -240,7 +241,7 @@ fun AutoWorkoutNudgeCard(
 
                 OutlinedButton(
                     onClick = {
-                        AutoWorkoutPrefs.dismiss(context, w)
+                        viewModel.viewModelScope.launch { AutoWorkoutPrefs.dismiss(context.applicationContext, w) }
                         handledThisSession = true
                         candidate = null
                     },

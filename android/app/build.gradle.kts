@@ -117,6 +117,13 @@ android {
         }
     }
 
+    // A JVM test that restores a backup reads the localized refusal message.
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        // Robolectric closes a ParcelFileDescriptor (export/import through a Uri) by reflection.
+        unitTests.all { it.jvmArgs("--add-opens", "java.base/java.io=ALL-UNNAMED") }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

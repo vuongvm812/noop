@@ -98,6 +98,5 @@ class TotalEnergyMigrationTest {
     fun migrationVersionPairIs43to44() {
         assertEquals(43, WhoopDatabase.MIGRATION_43_44.startVersion)
         assertEquals(44, WhoopDatabase.MIGRATION_43_44.endVersion)
-        assertEquals(44, WhoopDatabase.SCHEMA_VERSION)
     }
 }

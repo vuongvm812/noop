@@ -39,8 +39,12 @@ import androidx.compose.ui.unit.dp
 import com.noop.analytics.CaffeineActiveEstimate
 import com.noop.analytics.CaffeineDecay
 import com.noop.analytics.CaffeineIntake
-import org.json.JSONArray
-import org.json.JSONObject
+import com.noop.data.CaffeineIntakeRow
+import com.noop.data.UserDataPrefsMigration
+import com.noop.data.WhoopDatabase
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import java.util.Calendar
 import java.util.UUID
 import kotlin.math.roundToInt
@@ -51,46 +55,22 @@ import com.noop.analytics.ClockFormat
 // Faithful Kotlin twin of Strand/Screens/CaffeineLogCard.swift + the CaffeineLogStore persistence.
 // OPT-IN, manual-first: the user logs a caffeine intake (time + OPTIONAL mg) and NOOP shows a rough,
 // on-device "still active" hint from a ~5–6 h half-life decay. Nothing leaves the device. The decay math
-// + honesty rules live in com.noop.analytics.CaffeineDecay (cross-platform parity). Reuses the journal's
-// SharedPreferences + showToast (Toast) patterns.
+// + honesty rules live in com.noop.analytics.CaffeineDecay (cross-platform parity). The log is the `caffeineIntake` table; reuses the
+// showToast (Toast) patterns.
 
-private const val CAFFEINE_PREFS = "noop_prefs"
-private const val CAFFEINE_KEY = "noop.caffeineIntakes"
-/** Drop intakes older than this many hours on load — well past the decay horizon, so the estimate is
- *  unchanged but the stored blob can't grow without bound. Matches Swift CaffeineLogStore.retentionHours. */
+/** How far back the card reads — well past the decay horizon. Older rows stay in the database, so a
+ *  backup carries them. Matches Swift CaffeineLogStore.retentionHours. */
 private const val CAFFEINE_RETENTION_HOURS = 48.0
 
-/** Load the user's logged caffeine intakes, pruning anything past the retention horizon. */
-internal fun loadCaffeineIntakes(context: Context, nowEpochSec: Long = System.currentTimeMillis() / 1000L): List<CaffeineIntake> {
-    val raw = context.getSharedPreferences(CAFFEINE_PREFS, Context.MODE_PRIVATE).getString(CAFFEINE_KEY, "") ?: ""
-    if (raw.isBlank()) return emptyList()
-    val cutoff = nowEpochSec - (CAFFEINE_RETENTION_HOURS * 3600).toLong()
-    return runCatching {
-        val arr = JSONArray(raw)
-        (0 until arr.length()).mapNotNull { i ->
-            val o = arr.optJSONObject(i) ?: return@mapNotNull null
-            val at = o.optLong("at", Long.MIN_VALUE)
-            if (at == Long.MIN_VALUE || at < cutoff) return@mapNotNull null
-            CaffeineIntake(
-                id = o.optString("id", UUID.randomUUID().toString()),
-                atEpochSec = at,
-                mg = if (o.has("mg") && !o.isNull("mg")) o.optDouble("mg") else null,
-            )
-        }.sortedByDescending { it.atEpochSec }
-    }.getOrDefault(emptyList())
-}
-
-private fun saveCaffeineIntakes(context: Context, intakes: List<CaffeineIntake>) {
-    val arr = JSONArray()
-    for (i in intakes) {
-        val o = JSONObject()
-        o.put("id", i.id)
-        o.put("at", i.atEpochSec)
-        if (i.mg != null) o.put("mg", i.mg) else o.put("mg", JSONObject.NULL)
-        arr.put(o)
-    }
-    context.getSharedPreferences(CAFFEINE_PREFS, Context.MODE_PRIVATE)
-        .edit().putString(CAFFEINE_KEY, arr.toString()).apply()
+/** The user's recent caffeine intakes, newest first. */
+internal suspend fun loadCaffeineIntakes(
+    context: Context,
+    nowEpochSec: Long = System.currentTimeMillis() / 1000L,
+): List<CaffeineIntake> {
+    val dao = WhoopDatabase.get(context).userDataDao()
+    UserDataPrefsMigration.run(context, dao)
+    return dao.caffeineSince(nowEpochSec - (CAFFEINE_RETENTION_HOURS * 3600).toLong())
+        .map { CaffeineIntake(id = it.id, atEpochSec = it.ts, mg = it.mg) }
 }
 
 /** Sanitise a user-entered mg into a stored value: blank/invalid/negative → null (unknown, not garbage);
@@ -101,18 +81,17 @@ internal fun sanitiseCaffeineMg(input: String?): Double? {
     return minOf(v, 2000.0)
 }
 
-/** Append a logged intake (newest-first) and persist. Returns the new list. */
-internal fun addCaffeineIntake(context: Context, atEpochSec: Long, mgInput: String?): List<CaffeineIntake> {
-    val intake = CaffeineIntake(UUID.randomUUID().toString(), atEpochSec, sanitiseCaffeineMg(mgInput))
-    val next = (listOf(intake) + loadCaffeineIntakes(context)).sortedByDescending { it.atEpochSec }
-    saveCaffeineIntakes(context, next)
-    return next
+/** Store a logged intake. Returns the new recent list. */
+internal suspend fun addCaffeineIntake(context: Context, atEpochSec: Long, mgInput: String?): List<CaffeineIntake> {
+    WhoopDatabase.get(context).userDataDao().upsertCaffeine(
+        listOf(CaffeineIntakeRow(UUID.randomUUID().toString(), atEpochSec, sanitiseCaffeineMg(mgInput))),
+    )
+    return loadCaffeineIntakes(context)
 }
 
-internal fun removeCaffeineIntake(context: Context, id: String): List<CaffeineIntake> {
-    val next = loadCaffeineIntakes(context).filterNot { it.id == id }
-    saveCaffeineIntakes(context, next)
-    return next
+internal suspend fun removeCaffeineIntake(context: Context, id: String): List<CaffeineIntake> {
+    WhoopDatabase.get(context).userDataDao().deleteCaffeine(id)
+    return loadCaffeineIntakes(context)
 }
 
 // MARK: - Cutoff window (PR#566, mvanhorn) — local-time helpers over the pure CaffeineDecay math.
@@ -134,14 +113,16 @@ internal fun isIntakePastCutoff(intake: CaffeineIntake, bedtimeMinutes: Int): Bo
 
 /**
  * Log a caffeine intake (time + OPTIONAL mg) and see a plain on-device "still active" hint. OPT-IN:
- * shows the empty-state line until the user logs one. Self-contained — owns its own SharedPreferences
+ * shows the empty-state line until the user logs one. Self-contained — owns its own database-backed
  * state, so the host needs no wiring. The estimate is clearly framed as a rough guide, never a health
  * claim. Twin of macOS CaffeineLogCard.
  */
 @Composable
 fun CaffeineLogCard() {
     val context = LocalContext.current
-    var intakes by remember { mutableStateOf(loadCaffeineIntakes(context)) }
+    var intakes by remember { mutableStateOf(emptyList<CaffeineIntake>()) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) { intakes = loadCaffeineIntakes(context) }
     var mgDraft by remember { mutableStateOf("") }
     // Recompute against "now" each recomposition; a logged intake bumps `intakes` which recomposes.
     val nowSec = System.currentTimeMillis() / 1000L
@@ -249,7 +230,8 @@ fun CaffeineLogCard() {
                     for (h in intArrayOf(0, 1, 2, 3)) {
                         CaffeineChip(if (h == 0) uiString(R.string.l10n_caffeine_log_now_e3b82040) else uiString(R.string.l10n_caffeine_log_1_dh_ago_9703d0d5, h)) {
                             val at = (System.currentTimeMillis() / 1000L) - h * 3600L
-                            intakes = addCaffeineIntake(context, at, mgDraft)
+                            val mg = mgDraft
+                            scope.launch { intakes = addCaffeineIntake(context, at, mg) }
                             mgDraft = ""
                             Toast.makeText(context, uiString(R.string.l10n_caffeine_log_caffeine_logged_1f11750f), Toast.LENGTH_SHORT).show()
                         }
@@ -278,7 +260,7 @@ fun CaffeineLogCard() {
                                 }
                             }
                             CaffeineRemoveButton {
-                                intakes = removeCaffeineIntake(context, intake.id)
+                                scope.launch { intakes = removeCaffeineIntake(context, intake.id) }
                             }
                         }
                     }

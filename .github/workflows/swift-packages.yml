@@ -17,10 +17,13 @@ on:
       - 'Tools/Backfill/**'
       - '.github/workflows/swift-packages.yml'
       # Mirror of the note in android.yml: package tests read the ANDROID oracles to catch a one-sided
-      # edit, and one reads Strand/Liquid/LiquidCore.swift. Editing only that side would otherwise skip
-      # the guard written for exactly that case. Keep in step with what the tests read.
+      # edit, one reads Strand/Liquid/LiquidCore.swift, and BackupKeyRegistryTests scans every app source
+      # root for UserDefaults keys. Editing only that side would otherwise skip the guard written for
+      # exactly that case. Keep in step with what the tests read.
       - 'android/app/src/test/resources/**'
-      - 'Strand/Liquid/LiquidCore.swift'
+      - 'Strand/**'
+      - 'StrandiOS*/**'
+      - 'NOOPWatch*/**'
       # GarminProtocol's oracle test reads the expected literal out of the Kotlin twin's test source.
       - 'android/app/src/test/java/com/noop/garmin/**'
   push:
@@ -32,10 +35,13 @@ on:
       - 'Tools/Backfill/**'
       - '.github/workflows/swift-packages.yml'
       # Mirror of the note in android.yml: package tests read the ANDROID oracles to catch a one-sided
-      # edit, and one reads Strand/Liquid/LiquidCore.swift. Editing only that side would otherwise skip
-      # the guard written for exactly that case. Keep in step with what the tests read.
+      # edit, one reads Strand/Liquid/LiquidCore.swift, and BackupKeyRegistryTests scans every app source
+      # root for UserDefaults keys. Editing only that side would otherwise skip the guard written for
+      # exactly that case. Keep in step with what the tests read.
       - 'android/app/src/test/resources/**'
-      - 'Strand/Liquid/LiquidCore.swift'
+      - 'Strand/**'
+      - 'StrandiOS*/**'
+      - 'NOOPWatch*/**'
       # GarminProtocol's oracle test reads the expected literal out of the Kotlin twin's test source.
       - 'android/app/src/test/java/com/noop/garmin/**'
   workflow_dispatch:

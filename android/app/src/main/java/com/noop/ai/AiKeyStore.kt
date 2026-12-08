@@ -115,6 +115,10 @@ object AiKeyStore {
         prefs(ctx).edit().putString(KEY_PROVIDER, provider.name).apply()
     }
 
+    /** The provider the user picked, or null when none was ever saved. */
+    fun storedProvider(ctx: Context): AiProvider? =
+        if (prefs(ctx).contains(KEY_PROVIDER)) readProvider(ctx) else null
+
     /** Read the chosen provider, defaulting to OpenAI. */
     fun readProvider(ctx: Context): AiProvider =
         AiProvider.fromName(prefs(ctx).getString(KEY_PROVIDER, null))

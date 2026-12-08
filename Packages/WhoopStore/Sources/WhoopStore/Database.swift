@@ -1226,8 +1226,47 @@ extension WhoopStore {
         migrator.registerMigration("v50-garmin-activity-peak-total-energy") { db in
             for sql in Self.totalEnergyMigrationSQL { try db.execute(sql: sql) }
         }
+
+        // v51: user data that lived in UserDefaults moves into the database, so the `.noopbak` (a copy of
+        // this file) carries it. Twin of Room MIGRATION_44_45; the same table SQL on both platforms.
+        //
+        // `workout.routePolyline` is the GPS route, precision-5 `RouteMath` encoding, as Android has stored
+        // it since Room v4. `routePointsJSON` holds the per-fix measurements behind it (lat, lon, accuracy,
+        // time), which only the Apple recorder captures. Neither column is part of `WorkoutRow`: an upsert of
+        // a row leaves them untouched, so no field-by-field rebuild can drop a route. They are read and
+        // written through `UserDataStore.swift`.
+        //
+        // `unmatchedRoute` keeps a route whose (startTs, sport) names no workout row, so a legacy or early
+        // route is never dropped; it moves onto the row once one exists.
+        //
+        // `dismissedSleep` / `dismissedWorkout` take the shape Android already has. The rest are new on both.
+        // The values are copied out of UserDefaults after the open, by `UserDataMigration`.
+        migrator.registerMigration("v51-user-data-tables") { db in
+            try db.execute(sql: "ALTER TABLE workout ADD COLUMN routePolyline TEXT")
+            try db.execute(sql: "ALTER TABLE workout ADD COLUMN routePointsJSON TEXT")
+            for sql in Self.userDataTablesSQL { try db.execute(sql: sql) }
+        }
         return migrator
     }
+
+    /// The `v51-user-data-tables` table statements, in order. Kotlin twin:
+    /// `WhoopDatabase.USER_DATA_TABLES_SQL`, the same text.
+    static let userDataTablesSQL: [String] = [
+        "CREATE TABLE IF NOT EXISTS unmatchedRoute (startTs INTEGER NOT NULL, sport TEXT NOT NULL, "
+            + "routePolyline TEXT NOT NULL, routePointsJSON TEXT, PRIMARY KEY(startTs, sport))",
+        "CREATE TABLE IF NOT EXISTS dismissedSleep (deviceId TEXT NOT NULL, startTs INTEGER NOT NULL, "
+            + "endTs INTEGER NOT NULL, managementVisible INTEGER NOT NULL, PRIMARY KEY(deviceId, startTs))",
+        "CREATE TABLE IF NOT EXISTS dismissedWorkout (deviceId TEXT NOT NULL, startTs INTEGER NOT NULL, "
+            + "endTs INTEGER NOT NULL, PRIMARY KEY(deviceId, startTs))",
+        "CREATE TABLE IF NOT EXISTS dismissedSuggestion (startTs INTEGER NOT NULL, endTs INTEGER NOT NULL, "
+            + "PRIMARY KEY(startTs, endTs))",
+        "CREATE TABLE IF NOT EXISTS caffeineIntake (id TEXT NOT NULL, ts INTEGER NOT NULL, mg REAL, "
+            + "externalId TEXT, PRIMARY KEY(id))",
+        "CREATE TABLE IF NOT EXISTS hydrationEntry (id TEXT NOT NULL, day TEXT NOT NULL, ts INTEGER NOT NULL, "
+            + "amountMl INTEGER NOT NULL, PRIMARY KEY(id))",
+        "CREATE TABLE IF NOT EXISTS moment (ts INTEGER NOT NULL, PRIMARY KEY(ts))",
+        "CREATE TABLE IF NOT EXISTS sleepMark (ts INTEGER NOT NULL, PRIMARY KEY(ts))",
+    ]
 
     /// The `v50-garmin-activity-peak-total-energy` statements, in order. Kotlin twin:
     /// `WhoopDatabase.TOTAL_ENERGY_MIGRATION_SQL`, the same text.

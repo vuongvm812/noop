@@ -197,7 +197,7 @@ object GarminHistoryIngest {
 
     /**
      * The workout row for a decoded watch activity. `routePolyline` is the precision-5 encoding of the
-     * route when it has at least two points (Swift twin: `workoutRoute(from:)`, stored in `RouteStore`).
+     * route when it has at least two points (Swift twin: `workoutRoute(from:)`, stored on the workout row).
      */
     internal fun workoutRow(activity: ActivityFileImporter.Activity, deviceId: String) = WorkoutRow(
         deviceId = deviceId,

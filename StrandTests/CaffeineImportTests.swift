@@ -1,4 +1,5 @@
 import XCTest
+import WhoopStore
 @testable import Strand
 
 /// #949 — caffeine imported from Apple Health sits in the same log as hand-entered intakes, and these
@@ -10,14 +11,12 @@ import XCTest
 /// subset wholesale — that is what makes a re-import idempotent instead of logging a second copy of
 /// every coffee, and what lets a drink deleted in the source app disappear here too.
 ///
-/// Headless: a private UserDefaults suite per test, no HealthKit, no UI.
+/// Headless: a private in-memory database where persistence matters, no HealthKit, no UI.
 final class CaffeineImportTests: XCTestCase {
 
     @MainActor
     private func store(_ now: Date = Date()) -> CaffeineLogStore {
-        let suite = UserDefaults(suiteName: "caffeine.import.test.\(UUID().uuidString)")!
-        suite.removePersistentDomain(forName: suite.description)
-        return CaffeineLogStore(defaults: suite, now: { now })
+        return CaffeineLogStore(now: { now })
     }
 
     private func imported(_ at: Date, mg: Double, id: String) -> CaffeineIntake {
@@ -211,17 +210,20 @@ final class CaffeineImportTests: XCTestCase {
         XCTAssertNotNil(est.totalRemainingMg, "an imported sample always carries a dose")
     }
 
-    /// Persistence round-trip: a fresh store over the same defaults sees the imported intake, and still
+    /// Persistence round-trip: a fresh store over the same database sees the imported intake, and still
     /// knows it was imported.
     @MainActor
-    func testImportedIntakesSurviveAReload() throws {
+    func testImportedIntakesSurviveAReload() async throws {
         let now = Date()
-        let suite = UserDefaults(suiteName: "caffeine.import.test.\(UUID().uuidString)")!
-        let a = CaffeineLogStore(defaults: suite, now: { now })
+        let database = try await WhoopStore.inMemory()
+        let a = CaffeineLogStore(now: { now })
+        await a.attach(database)
         a.replaceImported([imported(now.addingTimeInterval(-3600), mg: 95, id: "sample-1")])
-        let b = CaffeineLogStore(defaults: suite, now: { now })
+        await a.flush()
+        let b = CaffeineLogStore(now: { now })
+        await b.attach(database)
         XCTAssertEqual(b.intakes.count, 1)
-        XCTAssertEqual(b.intakes[0].externalId, "sample-1")
-        XCTAssertTrue(b.intakes[0].isImported)
+        XCTAssertEqual(b.intakes.first?.externalId, "sample-1")
+        XCTAssertEqual(b.intakes.first?.isImported, true)
     }
 }

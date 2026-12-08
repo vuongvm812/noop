@@ -8,21 +8,23 @@ import Foundation
 /// Neither is telemetry: both are LOCAL metadata inside the user's own backup, nothing leaves the device.
 
 /// The `manifest.json` entry inside a `.noopbak` — "which build produced this file" (#1410 tier 1).
-/// Sibling to `BackupSettings`; not restored, read only to classify a file (helps #746 route by what a
+/// Sibling to `BackupSettings`; not restored, and the newer-schema check reads the database itself, so this is read only to classify a file (helps #746 route by what a
 /// file SAYS it is rather than probing tables).
 public enum BackupManifest {
     /// Canonical entry name inside the `.noopbak` ZIP. Matches the Android exporter byte-for-byte.
     public static let entryName = "manifest.json"
 
     /// Deterministic (`.sortedKeys`) JSON: `appBuild`, `appVersion`, `exportedAt` (unix ms), `platform`
-    /// ("apple"/"android"), `schemaVersion` (the DB's native schema integer for that platform). The twin
+    /// ("apple"/"android"), `schemaId` (the newest GRDB migration id, or the Room version) and
+    /// `schemaVersion` (the DB's native schema integer for that platform). The twin
     /// of Android `BackupManifest.json`; keys + kinds identical, values platform-specific.
     public static func json(appVersion: String, appBuild: String, platform: String,
-                            schemaVersion: Int, exportedAtMs: Int64) -> String {
+                            schemaId: String, schemaVersion: Int, exportedAtMs: Int64) -> String {
         let obj: [String: Any] = [
             "appVersion": appVersion,
             "appBuild": appBuild,
             "platform": platform,
+            "schemaId": schemaId,
             "schemaVersion": schemaVersion,
             "exportedAt": exportedAtMs,
         ]

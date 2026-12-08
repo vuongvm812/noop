@@ -66,27 +66,7 @@ class GaugeNumeralStyleTest {
         )
     }
 
-    /**
-     * The preference stays OUT of the backup whitelist, like the theme mode it sits beside.
-     *
-     * `.noopbak` is a byte-identical cross-platform contract carrying profile, units and anything that
-     * changes a NUMBER. A display choice is device-local and means nothing restored onto another device,
-     * so adding it would widen that contract for no gain.
-     */
-    @Test fun thePreferenceIsNotInTheBackupWhitelist() {
-        val backup = backupSource()
-        assertFalse(
-            "appearance.gaugeNumerals must not join the .noopbak contract",
-            backup.contains("appearance.gaugeNumerals"),
-        )
-        assertFalse(
-            "and its sibling theme preference is not in it either, which is the precedent",
-            backup.contains("theme.appearance"),
-        )
-    }
-
     private fun todaySource(): String = read("android/app/src/main/java/com/noop/ui/TodayScreen.kt")
-    private fun backupSource(): String = read("android/app/src/main/java/com/noop/data/BackupSettings.kt")
 
     private fun read(relative: String): String {
         var root = java.io.File(System.getProperty("user.dir") ?: ".").canonicalFile

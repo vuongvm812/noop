@@ -65,10 +65,18 @@ enum MacActions {
     /// platform handler (`NSWorkspace` on macOS, `UIApplication` on iOS) through `PlatformOpen`.
     @MainActor
     static func runShortcut(_ name: String) {
+        guard let url = shortcutURL(for: name) else { return }
+        PlatformOpen.url(url)
+    }
+
+    /// The `shortcuts://` URL for a Shortcut name, or nil for a blank one. Everything but RFC 3986's
+    /// unreserved characters is encoded, so a name (which a restored backup can set) cannot add parameters.
+    static func shortcutURL(for name: String) -> URL? {
+        let unreserved = CharacterSet(charactersIn:
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
-              let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let url = URL(string: "shortcuts://run-shortcut?name=\(encoded)") else { return }
-        PlatformOpen.url(url)
+              let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: unreserved) else { return nil }
+        return URL(string: "shortcuts://run-shortcut?name=\(encoded)")
     }
 }

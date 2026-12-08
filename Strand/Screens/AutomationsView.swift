@@ -167,8 +167,7 @@ struct AutomationsView: View {
                 Text("Recent moments").strandOverline()
                 Spacer()
                 Button("Clear") {
-                    model.moments.removeAll()
-                    UserDefaults.standard.removeObject(forKey: "moments")
+                    model.clearMoments()
                 }
                 .buttonStyle(.plain).font(StrandFont.caption).foregroundStyle(StrandPalette.accent)
             }

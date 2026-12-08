@@ -24,7 +24,6 @@ final class DetectedWorkoutReconciliationTests: XCTestCase {
             RescoreBackgroundScheduler.lastPassSecondsKey, DayCycleMode.storageKey,
             PuffinExperiment.experimentalSleepV2Key, PuffinExperiment.motionAwareWakeKey,
             PuffinExperiment.autoDetectWorkoutsKey,
-            WorkoutSource.dismissedDefaultsKey,
             "testcentre.active.workouts", "testcentre.active.master",
         ]
         let saved = keys.map { ($0, defaults.object(forKey: $0)) }
@@ -110,8 +109,9 @@ final class DetectedWorkoutReconciliationTests: XCTestCase {
             XCTAssertEqual(manual.sport, "Cycling")
             XCTAssertEqual(manual.source, "manual")
             XCTAssertEqual(manual.notes, relabelled.notes)
+            let markers = try await store.dismissedWorkoutTokens()
             XCTAssertEqual(
-                Set(UserDefaults.standard.stringArray(forKey: WorkoutSource.dismissedDefaultsKey) ?? []),
+                Set(markers),
                 Set(["1000:1900", "3000:3900"]),
                 "relabel and dismiss must retain suppression markers for their original spans")
         }

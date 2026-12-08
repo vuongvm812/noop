@@ -1014,6 +1014,12 @@ final class Repository: ObservableObject {
                 return nil
             }
             try? await s.upsertDevice(id: deviceId, mac: nil, name: "WHOOP")
+            // v51: move what still sits in UserDefaults into the database before anything reads it.
+            await Task.detached {
+                do { try UserDataMigration.run(store: s) }
+                catch { NSLog("WhoopStore: moving UserDefaults data into the database FAILED: \(error)") }
+            }.value
+            await CaffeineLogStore.shared.attach(s)
             return s
         }
         storeOpenTask = task
@@ -1021,6 +1027,12 @@ final class Repository: ObservableObject {
         if let opened { store = opened }
         storeOpenTask = nil
         return opened
+    }
+
+    /// The stored GPS route of the workout at (startTs, sport), if it recorded one.
+    func workoutRoute(startTs: Int, sport: String) async -> StoredRoute? {
+        guard let store = await ensureStore() else { return nil }
+        return (try? await store.workoutRoute(startTs: startTs, sport: sport)) ?? nil
     }
 
     /// Expose the shared store handle (used by the importer to persist mapped rows).
@@ -1905,7 +1917,7 @@ final class Repository: ObservableObject {
     ///     the imported `deviceId` only when no computed row matched, exactly as `editSleepTimes` applies
     ///     its edit (the merged session list carries no source deviceId, so we resolve the owner here and
     ///     never delete a coincidental same-startTs row in the other namespace);
-    ///  2. persist a `dismissedSleep` span in UserDefaults so the next `analyzeRecent` re-detection doesn't
+    ///  2. persist a `dismissedSleep` row so the next `analyzeRecent` re-detection doesn't
     ///     simply regenerate the night: the engine's sleep guard now skips any re-detected session
     ///     overlapping a dismissed span (just as the dismissed-WORKOUT spans hide a re-derived bout).
     /// Refreshes so the hero re-reads without the deleted night immediately.
@@ -1925,8 +1937,8 @@ final class Repository: ObservableObject {
         // night or a manually-added nap) is never re-detected, so suppressing its window would needlessly
         // block a real future night that happens to overlap it.
         if DismissedSleepSpans.writesTombstoneOnDelete(userEdited: snapshot?.session.userEdited ?? false) {
-            dismissedSleepSpans = DismissedSleepSpans.adding(startTs: detectedStartTs, endTs: endTs,
-                                                             to: dismissedSleepSpans)
+            try? await store.addDismissedSleep(
+                deviceId: snapshot?.ownerDeviceId ?? computedDeviceId, startTs: detectedStartTs, endTs: endTs)
         }
         // Delete from the same union of possible owners the Sleep tab reads from, first match wins —
         // so a night under the canonical source (post strap re-add) is actually removed, not no-op'd.
@@ -1947,8 +1959,7 @@ final class Repository: ObservableObject {
     func undoDeleteSleepSession(_ snapshot: SleepDeletionSnapshot) async {
         guard let store = await ensureStore() else { return }
         // Lift the tombstone so the restored night is not immediately re-suppressed on the next pass.
-        dismissedSleepSpans = DismissedSleepSpans.removing(startTs: snapshot.session.startTs,
-                                                           endTs: snapshot.endTs, from: dismissedSleepSpans)
+        try? await store.removeDismissedSleep(startTs: snapshot.session.startTs, endTs: snapshot.endTs)
         // Restore into the SAME namespace that owned it. upsertSleepSessions preserves userEdited.
         _ = try? await store.upsertSleepSessions([snapshot.session], deviceId: snapshot.ownerDeviceId)
         // Re-persist the per-epoch motion + band-state series the delete dropped (they're not carried on
@@ -1994,40 +2005,27 @@ final class Repository: ObservableObject {
         return nil
     }
 
-    /// Durable "user deleted this night" tombstones as "startTs:endTs" strings, persisted in UserDefaults
-    /// (the macOS `CachedSleepSession` lives in the WhoopStore Journal file, which this layer must not
-    /// extend with a new table , the same reason dismissed WORKOUT spans live here, not in the DB). The
-    /// re-detector in `IntelligenceEngine.analyzeRecent` consults `dismissedSleepWindows` so a deleted
-    /// night that re-detects stays gone. Pure token/window logic lives in `DismissedSleepSpans` (the
-    /// swift-test-reachable twin of Android's `DismissedSleepGuard`). (#65/#68; Android twin: the
-    /// `dismissedSleep` Room table.)
-    private var dismissedSleepSpans: [String] {
-        get { UserDefaults.standard.stringArray(forKey: Repository.dismissedSleepDefaultsKey) ?? [] }
-        set { UserDefaults.standard.set(newValue, forKey: Repository.dismissedSleepDefaultsKey) }
-    }
-
-    /// UserDefaults key holding the dismissed-sleep spans (see `dismissedSleepSpans`).
-    static let dismissedSleepDefaultsKey = "sleep.dismissedSessions"
-
-    /// Parsed dismissed-sleep windows for the engine's re-detection guard. Malformed / non-positive-width
-    /// entries are dropped so a corrupt value can never hide everything (mirrors `WorkoutSource`'s parser).
-    func dismissedSleepWindows() -> [(start: Int, end: Int)] {
-        DismissedSleepSpans.windows(from: dismissedSleepSpans)
+    /// Parsed dismissed-sleep windows (the `dismissedSleep` table) for the engine's re-detection guard.
+    /// Malformed / non-positive-width entries are dropped so a corrupt value can never hide everything
+    /// (mirrors `WorkoutSource`'s parser). (#65/#68)
+    func dismissedSleepWindows() async -> [(start: Int, end: Int)] {
+        guard let store = await ensureStore() else { return [] }
+        return DismissedSleepSpans.windows(from: (try? await store.dismissedSleepTokens()) ?? [])
     }
 
     /// The user's deleted-sleep windows for the "Deleted sleep windows" management list (#65 escape hatch):
     /// each with its parsed window so the UI can render "d MMM, HH:mm-HH:mm" + an "Allow re-detection"
     /// action. Ordered newest-first by end-time.
-    func dismissedSleepManagementWindows() -> [(start: Int, end: Int)] {
-        dismissedSleepWindows().sorted { $0.end > $1.end }
+    func dismissedSleepManagementWindows() async -> [(start: Int, end: Int)] {
+        await dismissedSleepWindows().sorted { $0.end > $1.end }
     }
 
     /// Remove a tombstone by its window (#65 "Allow re-detection" / expiry escape hatch): the night
     /// regenerates from raw on the next `analyzeRecent` for a computed night. Imported nights cannot be
     /// re-created (there is no raw to re-derive); the caller shows that honest caption.
     func allowSleepReDetection(startTs: Int, endTs: Int) async {
-        dismissedSleepSpans = DismissedSleepSpans.removing(startTs: startTs, endTs: endTs,
-                                                           from: dismissedSleepSpans)
+        guard let store = await ensureStore() else { return }
+        try? await store.removeDismissedSleep(startTs: startTs, endTs: endTs)
     }
 
     /// Manually ADD a missed sleep session , typically a daytime NAP the detector didn't pick up (#508).
@@ -3175,7 +3173,7 @@ final class Repository: ObservableObject {
         let tracing = trace && TestCentre.active(.workouts) && workoutsLog != nil
         var key: String?
         if !tracing, let stamp = await readStamp(store: store) {
-            key = "\(stamp)|\(dismissedDetectedSpans)|\(String(describing: strainProfile))|\(PuffinExperiment.effortMethod)"
+            key = "\(stamp)|\(String(describing: strainProfile))|\(PuffinExperiment.effortMethod)"
         }
         if let key, let memo = workoutMemo[days], memo.key == key { return memo.rows }
         #if DEBUG
@@ -3369,7 +3367,7 @@ final class Repository: ObservableObject {
                 .filter { WorkoutSource.classify($0.source) != .manual }
         }
         rows = Self.dedupWorkoutsByNaturalKey(rows)
-        let spans = WorkoutSource.parseDismissedSpans(dismissedDetectedSpans)
+        let spans = WorkoutSource.parseDismissedSpans((try? await store.dismissedWorkoutTokens()) ?? [])
         // #687: collapse the SAME activity tracked live under the strap AND imported from Health Connect /
         // Apple Health into one richer entry , they sit under different sources so without this they show
         // as two sessions. Dedup runs on the dismissed-filtered set, before the final newest-first sort.
@@ -3578,13 +3576,6 @@ final class Repository: ObservableObject {
     // under the computed `computedDeviceId` with sport "detected". New scoring passes preserve those rows;
     // the dismissal list remains part of the transition contract and keeps prior user intent intact.
 
-    /// The persisted legacy detected spans ("startTs:endTs"). Read straight off UserDefaults so the read
-    /// filter, mutators and confirmation-candidate selector share one source of truth.
-    private var dismissedDetectedSpans: [String] {
-        get { UserDefaults.standard.stringArray(forKey: WorkoutSource.dismissedDefaultsKey) ?? [] }
-        set { UserDefaults.standard.set(newValue, forKey: WorkoutSource.dismissedDefaultsKey) }
-    }
-
     /// Persist a retroactive / edited manual workout under the strap source. `replacing` is the row the
     /// edit started from:
     ///  - editing a grandfathered DETECTED bout ("Edit details…") first saves this manual row, then
@@ -3608,23 +3599,19 @@ final class Repository: ObservableObject {
             // rows rather than lost history.
             do { _ = try await store.upsertWorkouts([row], deviceId: deviceId) }
             catch { return }
-            // #10: the GPS route lives in RouteStore keyed by the natural key (startTs + sport), NOT in the
-            // DB row. Copy it only after the replacement row is durable. Keep the old copy until the old
-            // DB row is successfully retired, so a delete failure preserves both complete versions.
-            // WITH points: this re-stores under a new natural key, and `load` hands back a drawable route
-            // only, so a plain load here would drop the recorded measurements on every edit.
-            let oldRoute = RouteStore.loadWithPoints(startTs: old.startTs, sport: old.sport)
-            if let route = oldRoute {
-                RouteStore.store(route, startTs: row.startTs, sport: row.sport)
-            }
+            // #10: the GPS route sits on the old row. Copy it only after the replacement row is durable, and
+            // before the old row goes, so a delete failure preserves both complete versions.
             do {
+                if let route = try await store.workoutRoute(startTs: old.startTs, sport: old.sport) {
+                    try await store.setWorkoutRoutes([StoredRoute(
+                        startTs: row.startTs, sport: row.sport,
+                        polyline: route.polyline, pointsJSON: route.pointsJSON)])
+                }
                 _ = try await store.deleteWorkouts(deviceId: deviceId, sport: old.sport,
                                                    from: old.startTs, to: old.startTs)
-                if oldRoute != nil {
-                    RouteStore.remove(startTs: old.startTs, sport: old.sport)
-                }
+                try await store.removeUnmatchedRoute(startTs: old.startTs, sport: old.sport)
             } catch {
-                // Replacement and both route keys remain available; retrying the edit is safe.
+                // Replacement and original remain available; retrying the edit is safe.
             }
             return
         }
@@ -3656,10 +3643,8 @@ final class Repository: ObservableObject {
     /// Idempotent: a span already present isn't duplicated. (#107/#2187)
     func dismissDetected(_ row: WorkoutRow) async {
         guard WorkoutSource.classify(row.source) == .detected else { return }
-        let token = WorkoutSource.dismissedToken(for: row)
-        var spans = dismissedDetectedSpans
-        if !spans.contains(token) { spans.append(token); dismissedDetectedSpans = spans }
         guard let store = await ensureStore() else { return }
+        try? await store.addDismissedWorkout(deviceId: row.source, startTs: row.startTs, endTs: row.endTs)
         // The displayed history is a union across current and archived computed ids; `source` is the
         // detected row's owning id and is therefore the only safe deletion target.
         _ = try? await store.deleteWorkouts(deviceId: row.source, sport: row.sport,
@@ -3688,14 +3673,16 @@ final class Repository: ObservableObject {
             _ = try? await store.deleteWorkouts(deviceId: id, sport: row.sport,
                                                 from: row.startTs, to: row.startTs)
         }
+        // The route goes with its row; this drops one that never matched a row.
+        try? await store.removeUnmatchedRoute(startTs: row.startTs, sport: row.sport)
     }
 
     /// #64: merge two-or-more overlapping / adjacent MANUAL or DETECTED sessions into ONE manual session
     /// (`merged`, built by the pure `WorkoutMerge.merge`), then retire the originals. Imported history is
     /// NEVER passed here (the caller gates on `WorkoutMerge.canMerge`, and this only writes the manual-row
     /// path), so the imported-read-only invariant holds. Sequence:
-    ///   1. re-key at most one GPS route onto the merged natural key (the longest, matching #10), dropping
-    ///      the others so no route is orphaned;
+    ///   1. copy at most one GPS route onto the merged row (the longest, matching #10); the others go
+    ///      with their rows;
     ///   2. save the merged row under the strap id (the manual path);
     ///   3. per original: a DETECTED bout is retired with its legacy dismissal marker, a
     ///      MANUAL row is deleted by natural key, BUT never touch a source that equals the merged row's
@@ -3705,24 +3692,26 @@ final class Repository: ObservableObject {
     /// pattern) + reloads afterwards.
     func mergeWorkouts(_ rows: [WorkoutRow], into merged: WorkoutRow) async {
         guard rows.count >= 2 else { return }
-        // Pick the richest route to carry onto the merged key BEFORE deleting the originals (the DB write
-        // below doesn't drop routes, so we read + move them explicitly). Keep the longest polyline.
-        var bestRoute: (route: WorkoutRoute, startTs: Int, sport: String)?
+        guard let store = await ensureStore() else { return }
+        // Pick the longest route to carry onto the merged row BEFORE deleting the originals.
+        var bestRoute: StoredRoute?
         for r in rows {
-            // WITH points, for the same reason as the edit path: the winner is re-stored under the merged
-            // key, so dropping its measurements here would lose them silently.
-            guard let route = RouteStore.loadWithPoints(startTs: r.startTs, sport: r.sport) else { continue }
-            if bestRoute == nil || route.polyline.count > bestRoute!.route.polyline.count {
-                bestRoute = (route, r.startTs, r.sport)
-            }
+            guard let route = (try? await store.workoutRoute(startTs: r.startTs, sport: r.sport)) ?? nil
+            else { continue }
+            if route.polyline.count > (bestRoute?.polyline.count ?? 0) { bestRoute = route }
         }
 
         // Save the merged manual row before retiring any source row. `saveManualWorkout` deliberately
         // swallows persistence failures for UI callers, but this destructive follow-up must know whether
         // the insert succeeded: a failed merge write must leave every original untouched.
-        guard let store = await ensureStore() else { return }
-        do { _ = try await store.upsertWorkouts([merged], deviceId: deviceId) }
-        catch { return }
+        do {
+            _ = try await store.upsertWorkouts([merged], deviceId: deviceId)
+            if let best = bestRoute {
+                try await store.setWorkoutRoutes([StoredRoute(
+                    startTs: merged.startTs, sport: merged.sport,
+                    polyline: best.polyline, pointsJSON: best.pointsJSON)])
+            }
+        } catch { return }
 
         // Retire each original. Skip any row whose natural key matches the merged row's, so we never
         // dismiss/delete the span the merged row now owns.
@@ -3734,16 +3723,6 @@ final class Repository: ObservableObject {
                 // Defensive: canMerge already excludes imported rows; never rewrite imported history.
                 continue
             }
-            // Drop each original's route unless it's the one we're re-keeping onto the merged key.
-            if !(bestRoute?.startTs == r.startTs && bestRoute?.sport == r.sport) {
-                RouteStore.remove(startTs: r.startTs, sport: r.sport)
-            }
-        }
-
-        // Move the kept route onto the merged natural key, then drop it from the old key.
-        if let best = bestRoute, !(best.startTs == merged.startTs && best.sport == merged.sport) {
-            RouteStore.store(best.route, startTs: merged.startTs, sport: merged.sport)
-            RouteStore.remove(startTs: best.startTs, sport: best.sport)
         }
     }
 
@@ -3766,14 +3745,6 @@ final class Repository: ObservableObject {
     // saves nothing until the user taps Save. The analytics detector remains internal for daily scoring
     // and overlap enrichment; it no longer persists generic `sport="detected"` rows. Both historical
     // dismissal stores are honored during the transition so retiring that writer cannot resurrect a bout.
-
-    /// Dismissed AUTO-DETECT spans ("startSec:endSec"). The key remains distinct for backup compatibility;
-    /// candidate selection also honors the legacy `dismissedDetected` intervals during the transition.
-    private static let autoDetectDismissedKey = "workouts.autoDetectDismissed"
-    private var autoDetectDismissedSpans: [String] {
-        get { UserDefaults.standard.stringArray(forKey: Self.autoDetectDismissedKey) ?? [] }
-        set { UserDefaults.standard.set(newValue, forKey: Self.autoDetectDismissedKey) }
-    }
 
     /// Token for one auto-detect span (matches the detector's integer seconds).
     nonisolated private static func autoDetectToken(_ w: DetectedWorkout) -> String {
@@ -3801,39 +3772,12 @@ final class Repository: ObservableObject {
             .max(by: { $0.startSec < $1.startSec })
     }
 
-    /// Hard cap on the dismissed-span list , a backstop so the UserDefaults array can't grow without
-    /// bound even in pathological use. 200 most-recent (by span END) is far more than detection's ~2-day
-    /// window can ever re-surface; the age prune below normally keeps it much shorter. Mirrors Android.
+    /// Hard cap on the dismissed-span list: 200 most-recent (by span END) is far more than detection's
+    /// ~2-day window can ever re-surface. Mirrors Android.
     private static let autoDetectDismissedMax = 200
-    /// Spans whose END is older than this many seconds can never be re-suggested (detection only scans
-    /// the last ~2 days), so we drop them. 30 days, matching the Android twin byte-for-byte.
+    /// Spans whose END is older than this many seconds can never be re-suggested, so they are dropped.
+    /// 30 days, matching the Android twin.
     private static let autoDetectDismissedMaxAgeSec = 30 * 86_400
-
-    /// Parse the END time (seconds) out of a "startSec:endSec" token; nil if malformed.
-    private func autoDetectTokenEnd(_ token: String) -> Int? {
-        guard let colon = token.lastIndex(of: ":") else { return nil }
-        return Int(token[token.index(after: colon)...])
-    }
-
-    /// Prune the dismissed-span list: drop spans whose END is older than ~30 days (they can never be
-    /// re-suggested anyway), then hard-cap to the `autoDetectDismissedMax` most-recent (by END) as a
-    /// backstop. Malformed tokens are kept (treated as newest) so we never silently lose data on a
-    /// parse miss. Byte-mirrored in the Android `AutoWorkoutPrefs.prune`.
-    private func prunedAutoDetectSpans(_ spans: [String], now: Int) -> [String] {
-        let cutoff = now - Self.autoDetectDismissedMaxAgeSec
-        // Drop anything that aged out; an unparseable token survives the age filter.
-        let fresh = spans.filter { token in
-            guard let end = autoDetectTokenEnd(token) else { return true }
-            return end >= cutoff
-        }
-        guard fresh.count > Self.autoDetectDismissedMax else { return fresh }
-        // Over the cap , keep the most-recent by END (unparseable sort as newest). Sort indices so we
-        // preserve the original list order among the kept entries and never collapse equal tokens.
-        let keepIdx = Set(fresh.indices
-            .sorted { (autoDetectTokenEnd(fresh[$0]) ?? .max) > (autoDetectTokenEnd(fresh[$1]) ?? .max) }
-            .prefix(Self.autoDetectDismissedMax))
-        return fresh.indices.filter { keepIdx.contains($0) }.map { fresh[$0] }
-    }
 
     /// Run the opt-in detector over the last `daysBack` days of HR and return the single best
     /// candidate to suggest , newest first , that is NOT already saved and NOT previously dismissed.
@@ -3884,10 +3828,11 @@ final class Repository: ObservableObject {
                                                     motion: nil, savedSpans: savedSpans,
                                                     minimumSustainedMinutes: AutoWorkoutDetector.minSustainedMin)
         }
+        let store = await ensureStore()
         return Self.selectAutoDetectCandidate(
             candidates,
-            autoDismissedTokens: autoDetectDismissedSpans,
-            detectedDismissedTokens: dismissedDetectedSpans)
+            autoDismissedTokens: (try? await store?.dismissedSuggestionTokens()) ?? [],
+            detectedDismissedTokens: (try? await store?.dismissedWorkoutTokens()) ?? [])
     }
 
     /// SAVE a suggested window as a manual-style "Workout" (generic sport , we don't claim a sport we
@@ -3905,15 +3850,15 @@ final class Repository: ObservableObject {
         return true
     }
 
-    /// DISMISS a suggested window: record its span durably so it never re-prompts. Idempotent.
-    /// Prunes the stored list on every add (drop spans older than ~30 days + hard-cap to 200 most-recent)
-    /// so it can never grow unbounded. Byte-mirrored in the Android `AutoWorkoutPrefs.dismiss`.
-    func dismissDetectedSuggestion(_ w: DetectedWorkout) {
-        let token = Self.autoDetectToken(w)
-        var spans = autoDetectDismissedSpans
-        guard !spans.contains(token) else { return }
-        spans.append(token)
-        autoDetectDismissedSpans = prunedAutoDetectSpans(spans, now: Int(Date().timeIntervalSince1970))
+    /// DISMISS a suggested window: record its span durably so it never re-prompts. Idempotent. Prunes on
+    /// every add (spans older than ~30 days, then all but the 200 most recent), like the Android
+    /// `AutoWorkoutPrefs.dismiss`.
+    func dismissDetectedSuggestion(_ w: DetectedWorkout) async {
+        guard let store = await ensureStore() else { return }
+        try? await store.addDismissedSuggestion(
+            startTs: w.startSec, endTs: w.endSec,
+            cutoffTs: Int(Date().timeIntervalSince1970) - Self.autoDetectDismissedMaxAgeSec,
+            keep: Self.autoDetectDismissedMax)
     }
 
     // MARK: - Workout detail (read-only helpers, additive) , #410

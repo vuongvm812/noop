@@ -2,6 +2,7 @@
 import Foundation
 import AppIntents
 import StrandImport
+import WhoopStore
 import UniformTypeIdentifiers
 
 // MARK: - Export a recorded GPS route through Shortcuts (#2679)
@@ -16,10 +17,8 @@ import UniformTypeIdentifiers
 // the file leaves only when the wearer's own automation moves it, exactly like the share sheet.
 // Issue #2679 records why a direct Strava API client is a separate scope decision rather than this.
 //
-// It reads `RouteStore` (the UserDefaults side-store, since `WorkoutRow` has no route column on
-// Apple) rather than the database, so it needs no store handle and cannot contend with a running
-// sync. An App Intent declared in the app target runs in NOOP's own process, so the plain
-// `UserDefaults` suite `RouteStore` writes is readable here.
+// It reads the route columns through its own store handle: an App Intent declared in the app target
+// runs in NOOP's own process, so the database is the same file the app writes.
 
 /// Why an export can fail. Only one case: a route either carries the per-point measurements an
 /// honest export needs, or it does not. Conforms to `CustomLocalizedStringResourceConvertible` so
@@ -63,14 +62,17 @@ struct ExportWorkoutRouteIntent: AppIntent {
     static var title: LocalizedStringResource = "Export Workout Route"
     static var description = IntentDescription(
         "Get the most recent recorded GPS route as a GPX or FIT file, ready to hand to Strava, Garmin Connect, or any other app.")
-    /// No app UI is needed: the file is built from the on-device side-store and returned.
+    /// No app UI is needed: the file is built from the on-device database and returned.
     static var openAppWhenRun = false
 
     @Parameter(title: "Format", default: .gpx)
     var format: RouteExportFormatChoice
 
     func perform() async throws -> some IntentResult & ReturnsValue<IntentFile> & ProvidesDialog {
-        guard let newest = Self.newestExportableRoute() else {
+        let store = try await WhoopStore(path: StorePaths.defaultDatabasePath())
+        // The app may not have launched since the update that moved routes into the database.
+        try UserDataMigration.run(store: store)
+        guard let newest = Self.newestExportableRoute(from: try await store.measuredRoutes(limit: 50)) else {
             // A real thrown error, not a parameter-resolution prompt: the format is already valid, it
             // is the data that is missing, and Shortcuts should surface that as a failed step rather
             // than asking the wearer to pick GPX again.
@@ -79,11 +81,8 @@ struct ExportWorkoutRouteIntent: AppIntent {
         // `energyKcal`, `avgHr` and `maxHr` are deliberately NOT passed, and GPX is unaffected either
         // way: `buildGpx` takes none of them, so a GPX from here is byte-identical to the share sheet's.
         // FIT does carry them as session fields, and the share sheet supplies them from the `WorkoutRow`.
-        // This path has no row, and copying them into `RouteStore` to get them would plant a second copy
-        // of a fact the database owns: the edit and merge paths re-store a route without touching them,
-        // and a later offload fills heart rate for a window after the route was saved. A stored snapshot
-        // would then disagree with the workout, which is the failure the project forbids outright. So the
-        // FIT written here is a route plus its GPS distance, and the format picker says so.
+        // This path reads the route only. So the FIT written here is a route plus its GPS distance, and the
+        // format picker says so.
         let data = RouteExporter.render(
             format.exporterFormat,
             route: newest.points.map { RoutePoint(lat: $0.lat, lon: $0.lon) },
@@ -101,7 +100,7 @@ struct ExportWorkoutRouteIntent: AppIntent {
                        dialog: "Exported your most recent route.")
     }
 
-    /// One exportable route, resolved from the side-store without touching the database.
+    /// One exportable route.
     struct Resolved {
         let startTs: Int
         let endTs: Int
@@ -110,33 +109,22 @@ struct ExportWorkoutRouteIntent: AppIntent {
         let points: [WorkoutRoutePoint]
     }
 
-    /// The newest route that carries exportable measurements, or nil when none does.
-    ///
-    /// `RouteStore`'s keys are "<startTs>|<sport>", so the greatest leading `startTs` is the most
-    /// recent session without reading a workout row. `endTs` comes from the last point's own `tMs`
-    /// rather than being assumed, which is why only routes with point metadata qualify.
-    static func newestExportableRoute(from map: [String: WorkoutRoute]? = nil) -> Resolved? {
-        let routes = map ?? RouteStore.loadMap()
+    /// The newest route that carries exportable measurements, or nil when none does. `endTs` comes from
+    /// the last point's own `tMs` rather than being assumed, which is why only routes with point metadata
+    /// qualify.
+    static func newestExportableRoute(from routes: [StoredRoute]) -> Resolved? {
         var best: Resolved?
-        for (key, route) in routes where route.hasExportableMeasurements {
-            guard let points = route.points, let last = points.last,
-                  let parsed = Self.parseKey(key) else { continue }
+        for stored in routes {
+            let route = WorkoutRoute(stored: stored)
+            guard route.hasExportableMeasurements, let points = route.points, let last = points.last else { continue }
             let endTs = Int(last.tMs / 1_000)
-            guard endTs > parsed.startTs else { continue }
-            let candidate = Resolved(startTs: parsed.startTs, endTs: endTs, sport: parsed.sport,
-                                     distanceM: route.distanceM, points: points)
-            if best == nil || candidate.startTs > best!.startTs { best = candidate }
+            guard endTs > stored.startTs else { continue }
+            if best == nil || stored.startTs > best!.startTs {
+                best = Resolved(startTs: stored.startTs, endTs: endTs, sport: stored.sport,
+                                distanceM: route.distanceM, points: points)
+            }
         }
         return best
-    }
-
-    /// Split a `RouteStore` key back into its parts. A sport may itself contain "|" in principle, so
-    /// the split is bounded to the FIRST separator and the remainder is the sport, matching how
-    /// `RouteStore.key(startTs:sport:)` composes it.
-    static func parseKey(_ key: String) -> (startTs: Int, sport: String)? {
-        let parts = key.split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false)
-        guard parts.count == 2, let startTs = Int(parts[0]), !parts[1].isEmpty else { return nil }
-        return (startTs, String(parts[1]))
     }
 }
 #endif

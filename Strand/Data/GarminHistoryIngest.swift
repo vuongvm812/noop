@@ -13,7 +13,7 @@ import WhoopStore
 ///   transaction (`WhoopStore.ingestGarminFile`).
 /// - ACTIVITY files go through the existing workout path (`ActivityFileImporter`, the same parse the
 ///   manual workout-file import uses), stored under the watch's own device id, then recorded. A GPS
-///   route goes to `RouteStore` under the row's natural key, so the workout detail draws its map; the
+///   route goes to the row's route column, so the workout detail draws its map; the
 ///   watch's Training Effect and training load go to `deviceMetricSample` for the same detail.
 /// Kotlin twin: `GarminHistoryIngest` (android/.../data/GarminHistoryIngest.kt).
 enum GarminHistoryIngest {
@@ -145,14 +145,14 @@ enum GarminHistoryIngest {
     /// Decode and store one file. True when it is stored and recorded; false leaves it "new", so the
     /// next sync fetches it again.
     static func ingest(_ file: GarminDownloadedFile, deviceId: String, store: WhoopStore,
-                       routeDefaults: UserDefaults = .standard, log: (String) -> Void) async -> Bool {
+                       log: (String) -> Void) async -> Bool {
         let now = Int(Date().timeIntervalSince1970)
         let row = ledgerRow(file.key)
         do {
             if file.fitType == .activity {
                 if let kept = try await ingestActivity(file, deviceId: deviceId, store: store, log: log),
                    let route = kept.route {
-                    RouteStore.store(route, startTs: kept.row.startTs, sport: kept.row.sport, into: routeDefaults)
+                    try await store.setWorkoutRoutes([route.stored(startTs: kept.row.startTs, sport: kept.row.sport)])
                 }
                 try await store.recordGarminSyncedFile(row, deviceId: deviceId, ingestedAt: now)
                 return true
@@ -174,7 +174,7 @@ enum GarminHistoryIngest {
     /// The manual workout-file import's mapping (DataSourcesView `importActivityFile`), under the watch's
     /// device id: one workout row plus its per-sample heart rate. A file with no usable activity is
     /// recorded anyway, so it is not fetched on every sync. Returns the stored row and its route (nil when
-    /// the file had fewer than two GPS points); `ingest` keeps the route in `RouteStore`.
+    /// the file had fewer than two GPS points); `ingest` stores the route on that row.
     private static func ingestActivity(_ file: GarminDownloadedFile, deviceId: String, store: WhoopStore,
                                        log: (String) -> Void) async throws -> (row: WorkoutRow, route: WorkoutRoute?)? {
         try await storeActivity(Data(file.bytes), deviceId: deviceId, store: store, log: log, label: file.key.label)

@@ -408,7 +408,7 @@ struct HydrationView: View {
     private func reload() async {
         totalML = await repo.hydrationTotal(day: Repository.localDayKey(Date()))
         history = await repo.hydrationHistory(days: 7)
-        entries = repo.hydrationEntries()
+        entries = await repo.hydrationEntries()
         // #949: `totalML` already includes this; read it separately so the drinks card can name where
         // the difference came from instead of leaving an unexplained gap between the ring and the list.
         importedML = await repo.hydrationImportedTotal(day: Repository.localDayKey(Date()))

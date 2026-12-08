@@ -584,6 +584,10 @@ struct DataSourcesView: View {
                     steps: activity.steps                 // #1058: per-session steps, summed into the day below
                 )
                 try await store.upsertWorkouts([row], deviceId: ActivityFileImporter.sourceId)
+                // The GPS track, so the imported workout keeps its map.
+                if let route = GarminHistoryIngest.workoutRoute(from: activity) {
+                    try await store.setWorkoutRoutes([route.stored(startTs: row.startTs, sport: row.sport)])
+                }
 
                 // #137 (A): persist the ride's real per-sample HR under the activity-file source. The
                 // insert is keyed on (deviceId, ts), so re-importing the same file is idempotent (an

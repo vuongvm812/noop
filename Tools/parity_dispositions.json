@@ -2173,6 +2173,726 @@
       "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/Revision.swift::viewDataFingerprint/0#1",
       "identity_sha256": "160ea44d23b40dc19d5815e0fc0a4229ead3664d81137c0e24396fd65d32eb11",
       "rationale": "In-process change detection for the Apple screens and memos. Its values are only compared with each other in one process, never stored or exported, so there is no byte-identity contract with Android."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/BackupSettings.kt::NOTIF_FILE",
+      "identity_sha256": "07879c939dda12611e660872de5dad87710d2d75967c314de7b164d7cb24eb96",
+      "platform": "kotlin",
+      "rationale": "Maps canonical backup keys to the SharedPreferences storage of Android; Apple has its own UserDefaults mapping."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/UserDataPrefsMigration.kt::CAFFEINE_PREFS",
+      "identity_sha256": "795906ef05a6d61e4f50e7504fa9d892d0aef2c49c9b3b9f44e5371507acf6e5",
+      "platform": "kotlin",
+      "rationale": "Moves the Android SharedPreferences values into tables; each platform migrates its own legacy keys and formats."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/UserDataPrefsMigration.kt::FIRST_SCHEMA",
+      "identity_sha256": "13479e2926de84d32c6737c441ab868dda9a9ef907a9de0e9ec49183a42448d8",
+      "platform": "kotlin",
+      "rationale": "Moves the Android SharedPreferences values into tables; each platform migrates its own legacy keys and formats."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/UserDataPrefsMigration.kt::LEGACY_CAFFEINE_ENTRY",
+      "identity_sha256": "e68bb9700192f46ddcc9053a6a4bac7034b6fbf0ebe306b0cc0838c89df7a50d",
+      "platform": "kotlin",
+      "rationale": "Moves the Android SharedPreferences values into tables; each platform migrates its own legacy keys and formats."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/UserDataPrefsMigration.kt::SUGGESTION_KEY",
+      "identity_sha256": "5056b6f4bab3780c737be9f69b9edd716ff2a63c1fa069b4d6dd0a37a9a1afca",
+      "platform": "kotlin",
+      "rationale": "Moves the Android SharedPreferences values into tables; each platform migrates its own legacy keys and formats."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/UserDataPrefsMigration.kt::SUGGESTION_PREFS",
+      "identity_sha256": "474a01e0679d3871b31b5d4ed3d70571765d53a44dfbb1a4c55924786f6b5a85",
+      "platform": "kotlin",
+      "rationale": "Moves the Android SharedPreferences values into tables; each platform migrates its own legacy keys and formats."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/BackupSettings.swift::appleStorage",
+      "identity_sha256": "1022f3b411aad6af6c0dd52dbc06db5b48129302ec2d395c8c2e8cfc2952b1ae",
+      "platform": "swift",
+      "rationale": "Maps canonical backup keys to the UserDefaults storage types of Apple; Android has its own SharedPreferences bridge."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/Database.swift::userDataTablesSQL",
+      "identity_sha256": "7d706a976f4e5c5174dd745c57bd9a01b853bb7784594a8f3de760933bfa0092",
+      "platform": "swift",
+      "rationale": "GRDB statements for migration v51; the Room twin is MIGRATION_44_45, pinned by the shared schema oracle."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataCarryOver.swift::userDataColumns",
+      "identity_sha256": "10cd85b24d071ef53753f5397d8c8a07aff98a58d6de33272bc5dc47db146cdf",
+      "platform": "swift",
+      "rationale": "Copies Apple v51 data into an older GRDB backup before restore; Android instead returns its rows to preferences."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataCarryOver.swift::userDataMigrationId",
+      "identity_sha256": "51a8e1ad46ff298145d65359de4b769b1a58d851052b48be4278a4b4923b9498",
+      "platform": "swift",
+      "rationale": "Copies Apple v51 data into an older GRDB backup before restore; Android instead returns its rows to preferences."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataMigration.swift::caffeineKey",
+      "identity_sha256": "941a148aacc0854caa12e137b4e52199d62525bca7ea83ae3d3d412a41a987ed",
+      "platform": "swift",
+      "rationale": "Moves the Apple UserDefaults values into tables; each platform migrates its own legacy keys and formats."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataMigration.swift::dismissedSleepKey",
+      "identity_sha256": "3e4d708f35bc47a8426c86e2a4e7bd5aa6271c4992a58bba3835cd4056a6072e",
+      "platform": "swift",
+      "rationale": "Moves the Apple UserDefaults values into tables; each platform migrates its own legacy keys and formats."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataMigration.swift::dismissedSuggestionKey",
+      "identity_sha256": "c5b5c68b00667562318308c9a3f56941316ee71008d60e77e05e2891897f0d91",
+      "platform": "swift",
+      "rationale": "Moves the Apple UserDefaults values into tables; each platform migrates its own legacy keys and formats."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataMigration.swift::dismissedWorkoutKey",
+      "identity_sha256": "f28d130ed93e8074157ea913e6065b0396eecbdf50d6edcc47f47086be1edbe0",
+      "platform": "swift",
+      "rationale": "Moves the Apple UserDefaults values into tables; each platform migrates its own legacy keys and formats."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataMigration.swift::hydrationPrefix",
+      "identity_sha256": "bd774bc46413d76f06b99bd24104977613dc2333958f584c325311441d8ce446",
+      "platform": "swift",
+      "rationale": "Moves the Apple UserDefaults values into tables; each platform migrates its own legacy keys and formats."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataMigration.swift::legacyDeviceId",
+      "identity_sha256": "6c9677fc8c50733dab083a6b52f7374bd0a2b34f78a8a33f1a67a8bc4ce04b9b",
+      "platform": "swift",
+      "rationale": "Moves the Apple UserDefaults values into tables; each platform migrates its own legacy keys and formats."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataMigration.swift::momentsKey",
+      "identity_sha256": "8cca148d6d2b007c8dc38f621bf97529a32015b61693733698b30c6c30db382f",
+      "platform": "swift",
+      "rationale": "Moves the Apple UserDefaults values into tables; each platform migrates its own legacy keys and formats."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataMigration.swift::routePointsPrefix",
+      "identity_sha256": "e0f1160c2895c4057c1d62fb6d945a993f3e6fad9515576bd251d59c7548f763",
+      "platform": "swift",
+      "rationale": "Moves the Apple UserDefaults values into tables; each platform migrates its own legacy keys and formats."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataMigration.swift::routesKey",
+      "identity_sha256": "a75bd048c9fb90c532444328aa5619ed1aa545d2b41e0c7d8bed768c48fda99b",
+      "platform": "swift",
+      "rationale": "Moves the Apple UserDefaults values into tables; each platform migrates its own legacy keys and formats."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataMigration.swift::sleepMarksKey",
+      "identity_sha256": "612257d8053b3645c68f1b322847d687d0f285e087bb051e32f7117a7ecf99f9",
+      "platform": "swift",
+      "rationale": "Moves the Apple UserDefaults values into tables; each platform migrates its own legacy keys and formats."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-file",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/UserDataDao.kt",
+      "identity_sha256": "611ca8c32c9f3eceeb96571e91d79a5697d868b1285ac1b2e52e09cbed9c6e16",
+      "platform": "kotlin",
+      "rationale": "Room DAO for the user-data tables; the Swift side reaches the same tables through the GRDB methods in UserDataStore."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-file",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/UserDataPrefsMigration.kt",
+      "identity_sha256": "622452eda1cf4eaa70008ef6537545a1877dc2897eda5679da2c7d6e7f4ee8fd",
+      "platform": "kotlin",
+      "rationale": "Moves the Android SharedPreferences values into tables; each platform migrates its own legacy keys and formats."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-file",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataCarryOver.swift",
+      "identity_sha256": "11ed93b86fd35289936a6c9f33ee33f4964f352f3906fba7214d19dc513f1cbf",
+      "platform": "swift",
+      "rationale": "Copies Apple v51 data into an older GRDB backup before restore; Android instead returns its rows to preferences."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-file",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataMigration.swift",
+      "identity_sha256": "43a090d6e7195ff57a2877d0d800a0d23ea2823f7977dcaafda3d5d46d0e1166",
+      "platform": "swift",
+      "rationale": "Moves the Apple UserDefaults values into tables; each platform migrates its own legacy keys and formats."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-file",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataStore.swift",
+      "identity_sha256": "d5dd6c266f253863ff298bf2a960fe6ab1c4c15c85ee5df9a5dfa19487d8b228",
+      "platform": "swift",
+      "rationale": "GRDB reads and writes for the v51 user-data tables; Android reaches the same tables through UserDataDao and its existing Room queries."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/BackupSettings.kt::appNotificationsJson/1#1",
+      "identity_sha256": "c2e0629b5728cb49d1e04bf3ff94dd3af73dce00b788abebf7463b798dfc1763",
+      "platform": "kotlin",
+      "rationale": "Maps canonical backup keys to the SharedPreferences storage of Android; Apple has its own UserDefaults mapping."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/BackupSettings.kt::applyAppNotifications/2#1",
+      "identity_sha256": "35acc4492b31031b8eef68aa8571186d9e550a7fb0c4d4e7951c4881c46edcf3",
+      "platform": "kotlin",
+      "rationale": "Maps canonical backup keys to the SharedPreferences storage of Android; Apple has its own UserDefaults mapping."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/BackupSettings.kt::prefs/2#1",
+      "identity_sha256": "9c3dbb01771638b0a7cd488461ff0b7f1a353a5cd3274ddfdde29f0105324122",
+      "platform": "kotlin",
+      "rationale": "Maps canonical backup keys to the SharedPreferences storage of Android; Apple has its own UserDefaults mapping."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/BackupSettings.kt::put/3#1",
+      "identity_sha256": "be0cb6a7b2837bde8b9ead9cd3d8855f0600c7676aadd7bc66ff15149cccd4b0",
+      "platform": "kotlin",
+      "rationale": "Maps canonical backup keys to the SharedPreferences storage of Android; Apple has its own UserDefaults mapping."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/BackupSettings.kt::revokeAiConsentIfSendsChange/2#1",
+      "identity_sha256": "aa372ca0d0155e86590bfb1242238e081b79080d2ef329e10700c9c416f4db9a",
+      "platform": "kotlin",
+      "rationale": "Maps canonical backup keys to the SharedPreferences storage of Android; Apple has its own UserDefaults mapping."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/BackupSettings.kt::wireValue/2#1",
+      "identity_sha256": "5a8dfb52695a9b9b26e1d9dc102b4869658319b39569288ca62f26dc73c38a0c",
+      "platform": "kotlin",
+      "rationale": "Maps canonical backup keys to the SharedPreferences storage of Android; Apple has its own UserDefaults mapping."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/DataBackup.kt::isNewerSchema/1#1",
+      "identity_sha256": "e1c00fd3fbe54f4f869b08d3f02f2843d510d0ee293069f43eba300fccbbaff8",
+      "platform": "kotlin",
+      "rationale": "Room schema identity is the SQLite user_version; the GRDB side compares applied migration names instead."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/DataBackup.kt::rearmRestoredSchedules/1#1",
+      "identity_sha256": "29d4e6e8168afd57e09810dbfd90747ff1a004c2855812267a6cbabe79c3a05e",
+      "platform": "kotlin",
+      "rationale": "Room schema identity is the SQLite user_version; the GRDB side compares applied migration names instead."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/DataBackup.kt::schemaVersionOf/1#1",
+      "identity_sha256": "508ea07f4681dd6f02b8bf2f4332468bb40e92818d58f5c9f19a5c03208241b9",
+      "platform": "kotlin",
+      "rationale": "Room schema identity is the SQLite user_version; the GRDB side compares applied migration names instead."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/UserDataDao.kt::addDismissedSuggestions/1#1",
+      "identity_sha256": "ad2b685d626736bbb53f0abb8772546ec775cdfb67ba8937d2f4a3e3fce5331f",
+      "platform": "kotlin",
+      "rationale": "Room DAO for the user-data tables; the Swift side reaches the same tables through the GRDB methods in UserDataStore."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/UserDataDao.kt::caffeineSince/1#1",
+      "identity_sha256": "c8a3142d35f9e8ee6aa8de338c58f38b15743e8c3bca6382b7ef4bef5b5ea367",
+      "platform": "kotlin",
+      "rationale": "Room DAO for the user-data tables; the Swift side reaches the same tables through the GRDB methods in UserDataStore."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/UserDataDao.kt::clearDismissedSuggestions/0#1",
+      "identity_sha256": "bf86134d641b0cbb00621aa6fdf5309f204a1c0c328f1c34b18e9e73cfb2eedc",
+      "platform": "kotlin",
+      "rationale": "Room DAO for the user-data tables; the Swift side reaches the same tables through the GRDB methods in UserDataStore."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/UserDataDao.kt::deleteCaffeine/1#1",
+      "identity_sha256": "08c8f0727a55c4f744f655ea00b7c9f6ebb90e9cbc2b99521e8ad237cf9ef652",
+      "platform": "kotlin",
+      "rationale": "Room DAO for the user-data tables; the Swift side reaches the same tables through the GRDB methods in UserDataStore."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/UserDataDao.kt::dismissedSuggestions/0#1",
+      "identity_sha256": "952763a7b9d82de5aaf45500246417c8020a1f2192124b0dbc09ccbd28484363",
+      "platform": "kotlin",
+      "rationale": "Room DAO for the user-data tables; the Swift side reaches the same tables through the GRDB methods in UserDataStore."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/UserDataDao.kt::replaceDismissedSuggestions/1#1",
+      "identity_sha256": "6554324c138c71f9696db117369c096fb30c4c3d43a39dc7c157a70e516e34fa",
+      "platform": "kotlin",
+      "rationale": "Room DAO for the user-data tables; the Swift side reaches the same tables through the GRDB methods in UserDataStore."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/UserDataDao.kt::upsertCaffeine/1#1",
+      "identity_sha256": "7f8a99f7c86380e82f50bb047ea4e62445dab580c6cee288f576567db4aa3ada",
+      "platform": "kotlin",
+      "rationale": "Room DAO for the user-data tables; the Swift side reaches the same tables through the GRDB methods in UserDataStore."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/UserDataPrefsMigration.kt::parseCaffeine/1#1",
+      "identity_sha256": "5aa6b586f47a6cacfbe222fc357e3ebacf4d37ff500941fe577bfb361b46f932",
+      "platform": "kotlin",
+      "rationale": "Moves the Android SharedPreferences values into tables; each platform migrates its own legacy keys and formats."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/UserDataPrefsMigration.kt::parseSuggestions/1#1",
+      "identity_sha256": "a209a0acbb9dca61a7ead813055d17f9a696cad2e90fc9e281d2d50d77d6930f",
+      "platform": "kotlin",
+      "rationale": "Moves the Android SharedPreferences values into tables; each platform migrates its own legacy keys and formats."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/UserDataPrefsMigration.kt::run/2#1",
+      "identity_sha256": "ed340c1cb9a60709d7710c95b01f32a64d8f5046d54644073abcc17b03123c8d",
+      "platform": "kotlin",
+      "rationale": "Moves the Android SharedPreferences values into tables; each platform migrates its own legacy keys and formats."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/UserDataPrefsMigration.kt::stash/3#1",
+      "identity_sha256": "a4be42af72315f1f91a51a1ff43ff24a6d2cb1985fbff36f53b0288bf49c0d6a",
+      "platform": "kotlin",
+      "rationale": "Moves the Android SharedPreferences values into tables; each platform migrates its own legacy keys and formats."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/WhoopDatabase.kt::migrate/1#43",
+      "identity_sha256": "57926d7d7aa3b7927da66846990d75a0c164193933d153fc1567b30b69c53aed",
+      "platform": "kotlin",
+      "rationale": "Room migration and DAO accessor for version 45; the GRDB twin is the registered v51 migration closure."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/WhoopDatabase.kt::userDataDao/0#1",
+      "identity_sha256": "241155d809262f8515bec8e884a4769b16ffc1fb3a989bab1776846357c0b766",
+      "platform": "kotlin",
+      "rationale": "Room migration and DAO accessor for version 45; the GRDB twin is the registered v51 migration closure."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/BackupSettings.swift::storedValue/2#1",
+      "identity_sha256": "1eac2c36baac1f76cc50d4d169d57219cad2ed4427e57e18b8f0601e08aa3d05",
+      "platform": "swift",
+      "rationale": "Maps canonical backup keys to the UserDefaults storage types of Apple; Android has its own SharedPreferences bridge."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/BackupSettings.swift::wireValue/2#1",
+      "identity_sha256": "2a31c17762e4a23fbce514008b345846b63a7278bedd572f2d0d85211eaf9020",
+      "platform": "swift",
+      "rationale": "Maps canonical backup keys to the UserDefaults storage types of Apple; Android has its own SharedPreferences bridge."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataCarryOver.swift::appliedMigrations/1#1",
+      "identity_sha256": "b02abb4b2423a141e9f2d8233e5dc321663242f2df546f87e0d490a5cb8d3767",
+      "platform": "swift",
+      "rationale": "Copies Apple v51 data into an older GRDB backup before restore; Android instead returns its rows to preferences."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataCarryOver.swift::appliedMigrations/2#1",
+      "identity_sha256": "9171741d382bfe3bebd3d2dde4e03b6c14306fa2654eb94f19b32ae2869f3e1d",
+      "platform": "swift",
+      "rationale": "Copies Apple v51 data into an older GRDB backup before restore; Android instead returns its rows to preferences."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataCarryOver.swift::carryOverUserData/2#1",
+      "identity_sha256": "1b76f1814cda34adbf9669cbf7e9e6c50434d0e690a7d883da6b27a0274d8fdf",
+      "platform": "swift",
+      "rationale": "Copies Apple v51 data into an older GRDB backup before restore; Android instead returns its rows to preferences."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataCarryOver.swift::copyUserData/1#1",
+      "identity_sha256": "55743eea33a11738473c72c0aebd77e695cb26c884b1a85785f3875de014202a",
+      "platform": "swift",
+      "rationale": "Copies Apple v51 data into an older GRDB backup before restore; Android instead returns its rows to preferences."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataMigration.swift::adoptRoute/2#1",
+      "identity_sha256": "24c8a6ff2d7a03654d3c1ed441a683db1ee4120992768e67810a3f2d52331d89",
+      "platform": "swift",
+      "rationale": "Moves the Apple UserDefaults values into tables; each platform migrates its own legacy keys and formats."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataMigration.swift::attachUnmatchedRoutes/1#1",
+      "identity_sha256": "e5f7f657182ec093f6af12ed06242647a5243fbf8cd73701d493345d07fdb8bc",
+      "platform": "swift",
+      "rationale": "Moves the Apple UserDefaults values into tables; each platform migrates its own legacy keys and formats."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataMigration.swift::inlinePoints/1#1",
+      "identity_sha256": "78e6e92e6666dadef8789bfa9a45ee38016dcc8c696f659a118a32c766075870",
+      "platform": "swift",
+      "rationale": "Moves the Apple UserDefaults values into tables; each platform migrates its own legacy keys and formats."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataMigration.swift::insertSpan/4#1",
+      "identity_sha256": "d6958c2c3c92d57960373ee33f913314c6b5b90f02547d0f4ea7e62b375c5888",
+      "platform": "swift",
+      "rationale": "Moves the Apple UserDefaults values into tables; each platform migrates its own legacy keys and formats."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataMigration.swift::migrateRoutes/3#1",
+      "identity_sha256": "67ccbc281706a462e81d567ea94b55a50b3d3bb36aa5f46a4276b5fd048b4502",
+      "platform": "swift",
+      "rationale": "Moves the Apple UserDefaults values into tables; each platform migrates its own legacy keys and formats."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataMigration.swift::run/2#1",
+      "identity_sha256": "22e19ffd593418ac2c6abe8f388eec3ffe8d8f7a67992997d4dbbd8382d86405",
+      "platform": "swift",
+      "rationale": "Moves the Apple UserDefaults values into tables; each platform migrates its own legacy keys and formats."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataStore.swift::addDismissedSleep/3#1",
+      "identity_sha256": "52d037d0037ee12cb360c1a93de8b9bd22942acf6904e5d7fe98e3215c6542c6",
+      "platform": "swift",
+      "rationale": "GRDB reads and writes for the v51 user-data tables; Android reaches the same tables through UserDataDao and its existing Room queries."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataStore.swift::addDismissedSuggestion/4#1",
+      "identity_sha256": "2eb3643545f4a9e98199c504b4fc1f3e2555cf88f516da93b6133bf47261e49d",
+      "platform": "swift",
+      "rationale": "GRDB reads and writes for the v51 user-data tables; Android reaches the same tables through UserDataDao and its existing Room queries."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataStore.swift::addDismissedWorkout/3#1",
+      "identity_sha256": "0e32d15ed467d2c45da7ddb41852c5cda7d34fe2e9496334e217252b9e2c1ae4",
+      "platform": "swift",
+      "rationale": "GRDB reads and writes for the v51 user-data tables; Android reaches the same tables through UserDataDao and its existing Room queries."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataStore.swift::addHydrationRow/3#1",
+      "identity_sha256": "abadac0558e763349f088b58f8b56108619ae074a0780f0a0a392b3045e643bf",
+      "platform": "swift",
+      "rationale": "GRDB reads and writes for the v51 user-data tables; Android reaches the same tables through UserDataDao and its existing Room queries."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataStore.swift::addMark/2#1",
+      "identity_sha256": "10288e85528e1a67d76efd5ee5c3b8e063ae45b2f758d1298fe819c51e8962af",
+      "platform": "swift",
+      "rationale": "GRDB reads and writes for the v51 user-data tables; Android reaches the same tables through UserDataDao and its existing Room queries."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataStore.swift::caffeineIntakes/1#1",
+      "identity_sha256": "4c5ede71bbc4d0c8631372986607b45ba6f8805699475d94d4769da76383647f",
+      "platform": "swift",
+      "rationale": "GRDB reads and writes for the v51 user-data tables; Android reaches the same tables through UserDataDao and its existing Room queries."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataStore.swift::clearMarks/1#1",
+      "identity_sha256": "a6d272f79044d056be966c67a52f8f672a4c4b3fee7e6dc3a52e779022e43634",
+      "platform": "swift",
+      "rationale": "GRDB reads and writes for the v51 user-data tables; Android reaches the same tables through UserDataDao and its existing Room queries."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataStore.swift::deleteCaffeine/1#1",
+      "identity_sha256": "f29f5abf08c48233ae0d1fbd70f2aa95e4530a0fcf5fda2f07ced37e38022868",
+      "platform": "swift",
+      "rationale": "GRDB reads and writes for the v51 user-data tables; Android reaches the same tables through UserDataDao and its existing Room queries."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataStore.swift::dismissedSleepTokens/0#1",
+      "identity_sha256": "946ae0d147e6d9c5b476a974a20454620997deeee3f7e005561e959315e88d27",
+      "platform": "swift",
+      "rationale": "GRDB reads and writes for the v51 user-data tables; Android reaches the same tables through UserDataDao and its existing Room queries."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataStore.swift::dismissedSuggestionTokens/0#1",
+      "identity_sha256": "47974a58ef0ce23a796a5f2c19013a32a5126df8bcd781e0148d186550cfe337",
+      "platform": "swift",
+      "rationale": "GRDB reads and writes for the v51 user-data tables; Android reaches the same tables through UserDataDao and its existing Room queries."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataStore.swift::dismissedWorkoutTokens/0#1",
+      "identity_sha256": "1114f3beadd3f955b7610b440a416511782dfa5bf41095c1cb669eb808aa8efa",
+      "platform": "swift",
+      "rationale": "GRDB reads and writes for the v51 user-data tables; Android reaches the same tables through UserDataDao and its existing Room queries."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataStore.swift::hydrationRows/1#1",
+      "identity_sha256": "90a5410c2ba963014ff2997c321785c4b583a2dbd2eea14cc6722fa134f9db08",
+      "platform": "swift",
+      "rationale": "GRDB reads and writes for the v51 user-data tables; Android reaches the same tables through UserDataDao and its existing Room queries."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataStore.swift::hydrationTotal/4#1",
+      "identity_sha256": "ffd6728241d7f9d6554e858f3135fd9baec90d4dceb7756f9acd045b1957424c",
+      "platform": "swift",
+      "rationale": "GRDB reads and writes for the v51 user-data tables; Android reaches the same tables through UserDataDao and its existing Room queries."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataStore.swift::marks/1#1",
+      "identity_sha256": "d1172ce8db66adbecb37b91721ccb6e0a115674f9bf06f8214a9be9f0fdf7d91",
+      "platform": "swift",
+      "rationale": "GRDB reads and writes for the v51 user-data tables; Android reaches the same tables through UserDataDao and its existing Room queries."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataStore.swift::measuredRoutes/1#1",
+      "identity_sha256": "6724685fc150ca73ed4161866f2e9a8d70620247b820981c7c9fc6660fd89ea1",
+      "platform": "swift",
+      "rationale": "GRDB reads and writes for the v51 user-data tables; Android reaches the same tables through UserDataDao and its existing Room queries."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataStore.swift::removeDismissedSleep/2#1",
+      "identity_sha256": "9a3455e59f2a3614b30646c62aa9fa72cdc4f7b749b9a4d29d341df1fe88035b",
+      "platform": "swift",
+      "rationale": "GRDB reads and writes for the v51 user-data tables; Android reaches the same tables through UserDataDao and its existing Room queries."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataStore.swift::removeUnmatchedRoute/2#1",
+      "identity_sha256": "be0f740037d1dbb8af05e82225f92254772593a046bdf949522a69a17551ae96",
+      "platform": "swift",
+      "rationale": "GRDB reads and writes for the v51 user-data tables; Android reaches the same tables through UserDataDao and its existing Room queries."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataStore.swift::replaceImportedCaffeine/2#1",
+      "identity_sha256": "bdd1f3f0e2461ef697177c5ab2613053ffc9295e56e114fd8f6afb7bb984e0f6",
+      "platform": "swift",
+      "rationale": "GRDB reads and writes for the v51 user-data tables; Android reaches the same tables through UserDataDao and its existing Room queries."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataStore.swift::setHydrationAmount/5#1",
+      "identity_sha256": "dd390f4d1d664dab71b1f94229801763cd19d68cf4547fce1980aeaa8e23041f",
+      "platform": "swift",
+      "rationale": "GRDB reads and writes for the v51 user-data tables; Android reaches the same tables through UserDataDao and its existing Room queries."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataStore.swift::setWorkoutRoutes/1#1",
+      "identity_sha256": "9f247babc3fe01948a615b79b937a3f93cd0639bb5bd88b476df6dd394761cd9",
+      "platform": "swift",
+      "rationale": "GRDB reads and writes for the v51 user-data tables; Android reaches the same tables through UserDataDao and its existing Room queries."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataStore.swift::tokens/1#1",
+      "identity_sha256": "a91e373778283ccb5f6e52b7ab67c5dc085ef950924f8030fec1525e41758a87",
+      "platform": "swift",
+      "rationale": "GRDB reads and writes for the v51 user-data tables; Android reaches the same tables through UserDataDao and its existing Room queries."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataStore.swift::upsertCaffeine/1#1",
+      "identity_sha256": "94c93f6c83ce6b56c82b67fd7eee5a28ac920a3ea656d31cb96bc1e853152a14",
+      "platform": "swift",
+      "rationale": "GRDB reads and writes for the v51 user-data tables; Android reaches the same tables through UserDataDao and its existing Room queries."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataStore.swift::workoutRoute/2#1",
+      "identity_sha256": "e89c98cc262266aa17ac886404705f2b1eee918115b14c5c3f45383d3a72642a",
+      "platform": "swift",
+      "rationale": "GRDB reads and writes for the v51 user-data tables; Android reaches the same tables through UserDataDao and its existing Room queries."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataStore.swift::writeCaffeine/2#1",
+      "identity_sha256": "6bf66f5843121c089d9b2b568b2d2bf1b51360eabe86c0705cc49273c3830e0f",
+      "platform": "swift",
+      "rationale": "GRDB reads and writes for the v51 user-data tables; Android reaches the same tables through UserDataDao and its existing Room queries."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataStore.swift::writeHydration/2#1",
+      "identity_sha256": "ff51ee2f430577a30170cb776dfafbf6a0568cc8cca118bd776b77b4bc950f16",
+      "platform": "swift",
+      "rationale": "GRDB reads and writes for the v51 user-data tables; Android reaches the same tables through UserDataDao and its existing Room queries."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/UserDataStore.swift::writeRoute/2#1",
+      "identity_sha256": "ae85f992179f8db50f45e7b505d884abedbe534183a9011359e2e736a159482d",
+      "platform": "swift",
+      "rationale": "GRDB reads and writes for the v51 user-data tables; Android reaches the same tables through UserDataDao and its existing Room queries."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/WhoopStore.swift::applied/1#1",
+      "identity_sha256": "0af86b6b9183e71752e1ac765aa7c53983159dfb607a0b788d14d37b4eb345bc",
+      "platform": "swift",
+      "rationale": "GRDB schema identity is the applied migration list; Room uses the SQLite user_version, read in DataBackup.kt."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/WhoopStore.swift::isNewerSchema/1#1",
+      "identity_sha256": "479d7510eb7ddae868a082bffb78d0b3bbceee0f92fde58cd8bc7912ce8c279c",
+      "platform": "swift",
+      "rationale": "GRDB schema identity is the applied migration list; Room uses the SQLite user_version, read in DataBackup.kt."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/WhoopStore.swift::isNewerSchema/1#2",
+      "identity_sha256": "4e6fa904cbd6aa35e6c125ecf3f4153a7ba86860210ea524ea5e705f577ada41",
+      "platform": "swift",
+      "rationale": "GRDB schema identity is the applied migration list; Room uses the SQLite user_version, read in DataBackup.kt."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-property",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/WhoopStore.swift::schemaId@property#1",
+      "identity_sha256": "1187f82eedaa2564ab07716886c4c42822fbabd283c939e2988b529e209c7df2",
+      "platform": "swift",
+      "rationale": "GRDB schema identity is the applied migration list; Room uses the SQLite user_version, read in DataBackup.kt."
+    },
+    {
+      "type": "retired_pair",
+      "kind": "remove-function-pair",
+      "identity": "Packages/WhoopStore/Sources/WhoopStore/BackupProvenance.swift::json/5#1\u0000android/app/src/main/java/com/noop/data/BackupProvenance.kt::json/5#1",
+      "identity_sha256": "1fe7cbb5fa770533a1e6e8e25029417a98fe7049a6ff184bda382777703ef393",
+      "issue": "vuongvm812/noop#146",
+      "reason": "The manifest writer gained the schema identity on both platforms, so the pair is re-registered with the new signature."
     }
   ]
 }

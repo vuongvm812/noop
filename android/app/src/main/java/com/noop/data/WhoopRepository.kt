@@ -1853,7 +1853,7 @@ class WhoopRepository(
      */
     suspend fun mergeWorkouts(originals: List<WorkoutRow>, merged: WorkoutRow) {
         if (originals.size < 2) return
-        // Keep the longest original route on the merged row (mirrors macOS RouteStore re-key #10).
+        // Keep the longest original route on the merged row (mirrors the macOS route carry #10).
         val keptRoute = originals.mapNotNull { it.routePolyline }.maxByOrNull { it.length }
         val mergedWithRoute = if (keptRoute != null) merged.copy(routePolyline = keptRoute) else merged
         saveManualWorkout(mergedWithRoute)
