@@ -516,18 +516,18 @@ public final class LiveState: ObservableObject {
     ///
     /// Reads are still SYNCHRONOUS and uncoalesced: this returns the buffer as it is right now, so code that
     /// appends and then inspects the log in the same turn sees its own line. Only the PUBLISH is coalesced,
-    /// via `logRevision`. Capture is never delayed or dropped.
+    /// via `logFeed`. Capture is never delayed or dropped.
     public var log: [String] { logBuffer }
 
     /// The backing store. Mutated only by `append(log:)`.
     private var logBuffer: [String] = []
 
+    /// The published view of the log, on its own object so that a line invalidates only the views that
+    /// draw it. The Android twin throttles the same way (`boundedRevision` in `TestCentreScreen.kt`).
+    let logFeed = LogFeed()
+
     /// Ticks when the log has changed, at most once per `publishCoalesceSeconds` however fast lines arrive.
-    ///
-    /// This is the property SwiftUI observes for the log. The Android twin is
-    /// `boundedRevision(ble.logRevision, coalesceMs = 250)` in `TestCentreScreen.kt`, which throttles the
-    /// same way; this brings the platforms level.
-    @Published public private(set) var logRevision: UInt64 = 0
+    public var logRevision: UInt64 { logFeed.snapshot.revision }
 
     // MARK: - Connection status (single source of truth, #266)
 
@@ -591,9 +591,16 @@ public final class LiveState: ObservableObject {
     /// Drives the Today Rest "Pending sync" state so a provisional score isn't shown as final before the
     /// full night is offloaded. Twin of the Android LiveState.historyPendingSync.
     @Published public var historyPendingSync = false
+    /// This offload session's chunk tallies, on their own object: they change on every chunk.
+    let syncProgress = SyncProgress()
+
     /// Chunks acked during the current offload session — an honest progress signal (total pending is
-    /// unknowable from the protocol, so a count, never a percent).
-    @Published public var syncChunksThisSession: Int = 0
+    /// unknowable from the protocol, so a count, never a percent). Exact; views draw
+    /// `syncProgress.shown`.
+    public var syncChunksThisSession: Int {
+        get { syncProgress.counts.chunks }
+        set { syncProgress.update { $0.chunks = newValue } }
+    }
 
     /// Undecodable HISTORICAL_DATA record frames seen this offload session whose raw bytes WERE
     /// preserved to the on-device archive (#77 / #91). Drives the honest "saved on this Mac" sync
@@ -605,8 +612,14 @@ public final class LiveState: ObservableObject {
     /// Per-session chunk tallies that separate an EMPTY completed sync (the strap handed over only
     /// console/diagnostic frames — it isn't banking to flash, #77 family) from a clean one. Reset at
     /// session start. `decodedChunks == 0` with `consoleChunks` high ⇒ the strap's clock has lost sync.
-    @Published public var decodedChunksThisSession: Int = 0
-    @Published public var consoleChunksThisSession: Int = 0
+    public var decodedChunksThisSession: Int {
+        get { syncProgress.counts.decoded }
+        set { syncProgress.update { $0.decoded = newValue } }
+    }
+    public var consoleChunksThisSession: Int {
+        get { syncProgress.counts.console }
+        set { syncProgress.update { $0.console = newValue } }
+    }
 
     /// EXPERIMENTAL R22 telemetry (#174). How many of the 15 `enable_r22_*` SET_CONFIG flags the strap
     /// has ACKed since the last "Send enable sequence" tap — 15 means the strap accepted the whole
@@ -799,18 +812,9 @@ public final class LiveState: ObservableObject {
     /// a streaming strap fills it in about 50 minutes, so exports read the whole log from disk (`archive`);
     /// this buffer drives the Live log card and the Test Centre readouts. Each line is a short redacted string
     /// (~100 bytes), so the worst-case buffer is well under ~1 MB — bounded, never unbounded.
-    /// The tail of `log` that the Live screen's card RENDERS: its last `tailLines` lines.
+    /// The tail of `log` that `LogFeed` copies out for the Live screen's card: its last `tailLines` lines.
     ///
-    /// Returns a SLICE, not a range, and that is the load-bearing part. The card draws it in a `LazyVStack`,
-    /// whose row closures can run in a later main-actor turn than the body that produced them (on scroll,
-    /// with no re-evaluation). A range plus `log[idx]` would then read a buffer that `append(log:)` may have
-    /// trimmed in between and crash out of bounds. A slice is a copy-on-write value snapshot, so the rows it
-    /// hands out stay valid however the live buffer moves.
-    ///
-    /// Its `indices` are ABSOLUTE positions in `log`, which is what makes them usable as identity: between
-    /// trims an append shifts only the window edges, so every shared row keeps its id, and
-    /// `scrollTo(log.indices.last)` always addresses a row that is actually rendered, which a LEADING window
-    /// would not. Empty log or a non-positive tail yields an empty slice. (#2521)
+    /// Its `indices` are positions in `log`. Empty log or a non-positive tail yields an empty slice. (#2521)
     ///
     /// `nonisolated` because it is pure over its arguments and touches nothing on the actor, the same way
     /// `redactPii` and `logSafeDeviceName` below are. Without it the method inherits `LiveState`'s
@@ -842,7 +846,7 @@ public final class LiveState: ObservableObject {
         // carries the runs before it.
         // BEFORE the coalesced publish and never inside it: capture is per line, only the notification waits.
         Self.archive.enqueue(safe)
-        publishLogCoalesced()
+        logFeed.noteAppend { [weak self] in self?.logBuffer ?? [] }
         // #990: fold the Backfiller's per-session "session persisted N rows" summary into the persisted
         // ALL-TIME drained-rows tally, right here at the single log sink (no new BLE seam). The summary
         // is emitted unconditionally whenever rows landed (#150), so the cumulative counter accrues on
@@ -888,35 +892,6 @@ public final class LiveState: ObservableObject {
         // stall the log for longer than one window: without the upper clamp a `lastPublish` in the future
         // makes `interval - elapsed` exceed the interval, and the log would sit un-notified for that long.
         return .scheduleIn(min(interval, max(0, interval - elapsed)))
-    }
-
-    private var lastLogPublish: Double = -.greatestFiniteMagnitude
-    private var logFlushQueued = false
-
-    /// Bump `logRevision` now, or once at the end of the current window.
-    private func publishLogCoalesced() {
-        let now = ProcessInfo.processInfo.systemUptime
-        switch Self.logPublishDecision(now: now, lastPublish: lastLogPublish, flushQueued: logFlushQueued) {
-        case .alreadyQueued:
-            return
-        case .publishNow:
-            lastLogPublish = now
-            logRevision &+= 1
-        case .scheduleIn(let wait):
-            logFlushQueued = true
-            Task { @MainActor [weak self] in
-                // `try?` and NOT an early return on failure, deliberately. The flag is what suppresses every
-                // other publish in the window, so the one thing this closure must always do is clear it. A
-                // cancelled sleep throws; swallowing that and falling through still clears the flag and
-                // publishes. Rewriting this as `try await` with the error propagating would leave the flag
-                // set forever, and the log would keep capturing while the UI silently froze.
-                try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
-                guard let self else { return }
-                self.logFlushQueued = false
-                self.lastLogPublish = ProcessInfo.processInfo.systemUptime
-                self.logRevision &+= 1
-            }
-        }
     }
 
     /// The in-app log lines tagged for one test domain (for the Test Centre live readout). Read-only,

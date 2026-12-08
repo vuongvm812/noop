@@ -89,10 +89,12 @@ struct RawDataCollectorView: View {
                 Text(live.connected ? "Band: connected\(live.bonded ? " + paired" : "; pairing")"
                                     : "Band: disconnected")
                     .foregroundStyle(live.connected ? StrandPalette.statusPositive : StrandPalette.statusCritical)
-                Text(live.backfilling
-                     ? "History sync: running (\(live.syncChunksThisSession) chunks)"
-                     : "History sync: idle")
-                    .foregroundStyle(StrandPalette.textSecondary)
+                Observing(live.syncProgress) { progress in
+                    Text(live.backfilling
+                         ? "History sync: running (\(progress.shown.chunks) chunks)"
+                         : "History sync: idle")
+                        .foregroundStyle(StrandPalette.textSecondary)
+                }
                 if let active = store.active {
                     Text("Realtime IMU: session active since \(Self.time(active.startedAtMs))")
                         .foregroundStyle(StrandPalette.accent)

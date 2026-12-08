@@ -850,7 +850,7 @@ private struct TestModeRow: View {
     /// The HONEST per-mode captured-day count for a guided row (#965): distinct days THIS mode produced its
     /// own trace on, read from the same shareable log the report exports, so each active mode accumulates
     /// its OWN count instead of every guided row sharing one elapsed-clock number. nil for a toggle mode
-    /// (no "K of N") and when the mode is off. Recomputes with `live.log`, which the coalesced `logRevision` invalidates (#2547), so the row updates as
+    /// (no "K of N") and when the mode is off. Recomputes with `live.log`; the row observes `logFeed` (#2547), so it updates as
     /// new capture days land.
     private var capturedUnits: Int? {
         guard on, case .guided = mode.capture else { return nil }
@@ -866,9 +866,11 @@ private struct TestModeRow: View {
                     .foregroundStyle(StrandPalette.accent).frame(width: 24)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(mode.title).font(StrandFont.body).foregroundStyle(StrandPalette.textPrimary)
-                    Text(TestCentreLayout.statusText(for: mode, active: on, elapsedSeconds: elapsed,
-                                                     capturedUnits: capturedUnits))
-                        .font(StrandFont.caption).foregroundStyle(StrandPalette.textSecondary)
+                    Observing(live.logFeed) { _ in
+                        Text(TestCentreLayout.statusText(for: mode, active: on, elapsedSeconds: elapsed,
+                                                         capturedUnits: capturedUnits))
+                            .font(StrandFont.caption).foregroundStyle(StrandPalette.textSecondary)
+                    }
                 }
                 Spacer()
                 Toggle("", isOn: $on)
@@ -891,31 +893,31 @@ private struct TestModeRow: View {
             // Live readout (Group E/F): the per-mode panel binding the registry's liveReadout ids. Shown
             // only while the mode is on, so an inactive row stays compact.
             if on, mode.domain == .sleep {
-                SleepReadoutPanel(live: live)
+                SleepReadoutPanel(live: live, logFeed: live.logFeed)
             }
             if on, mode.domain == .battery {
-                BatteryReadoutPanel(live: live)
+                BatteryReadoutPanel(live: live, logFeed: live.logFeed)
             }
             if on, mode.domain == .connection {
-                ConnectionReadoutPanel(live: live)
+                ConnectionReadoutPanel(live: live, logFeed: live.logFeed)
             }
             if on, mode.domain == .recovery {
-                RecoveryReadoutPanel(live: live)
+                RecoveryReadoutPanel(live: live, logFeed: live.logFeed)
             }
             if on, mode.domain == .hrv {
-                HrvReadoutPanel(live: live)
+                HrvReadoutPanel(live: live, logFeed: live.logFeed)
             }
             if on, mode.domain == .steps {
-                StepsReadoutPanel(live: live)
+                StepsReadoutPanel(live: live, logFeed: live.logFeed)
             }
             if on, mode.domain == .workouts {
-                WorkoutsReadoutPanel(live: live)
+                WorkoutsReadoutPanel(live: live, logFeed: live.logFeed)
             }
             if on, mode.domain == .dataImport {
-                ImportReadoutPanel(live: live)
+                ImportReadoutPanel(live: live, logFeed: live.logFeed)
             }
             if on, mode.domain == .display {
-                DisplayReadoutPanel(live: live)
+                DisplayReadoutPanel(live: live, logFeed: live.logFeed)
             }
             HStack {
                 Spacer()
@@ -963,6 +965,8 @@ private struct TestModeRow: View {
 /// tail. No hardcoded colours; uses the same tokens as the surrounding Test Centre rows.
 private struct SleepReadoutPanel: View {
     @ObservedObject var live: LiveState
+    /// Not read: observed so a new log line re-evaluates the readout (#2547).
+    @ObservedObject var logFeed: LogFeed
 
     var body: some View {
         let hrDensity = SleepReadout.hrDensityPerMinute(hr: live.recentHrSamples)
@@ -986,6 +990,8 @@ private struct SleepReadoutPanel: View {
 /// panel above. No em-dash in any string here.
 private struct BatteryReadoutPanel: View {
     @ObservedObject var live: LiveState
+    /// Not read: observed so a new log line re-evaluates the readout (#2547).
+    @ObservedObject var logFeed: LogFeed
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -1004,6 +1010,8 @@ private struct BatteryReadoutPanel: View {
 /// same ReadoutRow tokens as the other panels. No em-dash in any string here.
 private struct ConnectionReadoutPanel: View {
     @ObservedObject var live: LiveState
+    /// Not read: observed so a new log line re-evaluates the readout (#2547).
+    @ObservedObject var logFeed: LogFeed
 
     var body: some View {
         let tail = live.taggedTail(domain: .connection)
@@ -1061,6 +1069,8 @@ private struct ConnectionReadoutPanel: View {
 /// uses the same ReadoutRow tokens as the Sleep / Battery panels. No em-dash in any string here.
 private struct RecoveryReadoutPanel: View {
     @ObservedObject var live: LiveState
+    /// Not read: observed so a new log line re-evaluates the readout (#2547).
+    @ObservedObject var logFeed: LogFeed
 
     var body: some View {
         let last = TestReadout.lastChargeBreakdown(taggedTail: live.taggedTail(domain: .recovery))
@@ -1077,6 +1087,8 @@ private struct RecoveryReadoutPanel: View {
 /// panel reads the same outcome the snapshot screen showed. No hardcoded colours. No em-dash here.
 private struct HrvReadoutPanel: View {
     @ObservedObject var live: LiveState
+    /// Not read: observed so a new log line re-evaluates the readout (#2547).
+    @ObservedObject var logFeed: LogFeed
 
     var body: some View {
         let last = TestReadout.lastHrvComputation(taggedTail: live.taggedTail(domain: .hrv))
@@ -1094,6 +1106,8 @@ private struct HrvReadoutPanel: View {
 /// tokens as the other panels. No em-dash in any string here.
 private struct StepsReadoutPanel: View {
     @ObservedObject var live: LiveState
+    /// Not read: observed so a new log line re-evaluates the readout (#2547).
+    @ObservedObject var logFeed: LogFeed
 
     var body: some View {
         let tail = live.taggedTail(domain: .steps)
@@ -1113,6 +1127,8 @@ private struct StepsReadoutPanel: View {
 /// properties. No hardcoded colours; uses the same ReadoutRow tokens as the other panels. No em-dash here.
 private struct WorkoutsReadoutPanel: View {
     @ObservedObject var live: LiveState
+    /// Not read: observed so a new log line re-evaluates the readout (#2547).
+    @ObservedObject var logFeed: LogFeed
 
     var body: some View {
         let summary = WorkoutsReadout.lastSessionSummary(taggedTail: live.taggedTail(domain: .workouts))
@@ -1130,6 +1146,8 @@ private struct WorkoutsReadoutPanel: View {
 /// ReadoutRow tokens as the other panels. No em-dash in any string here.
 private struct ImportReadoutPanel: View {
     @ObservedObject var live: LiveState
+    /// Not read: observed so a new log line re-evaluates the readout (#2547).
+    @ObservedObject var logFeed: LogFeed
 
     var body: some View {
         let summary = ImportReadout.lastImportSummary(taggedTail: live.taggedTail(domain: .dataImport))
@@ -1147,6 +1165,8 @@ private struct ImportReadoutPanel: View {
 /// hardcoded colours; uses the same ReadoutRow tokens as the other panels. No em-dash in any string here.
 private struct DisplayReadoutPanel: View {
     @ObservedObject var live: LiveState
+    /// Not read: observed so a new log line re-evaluates the readout (#2547).
+    @ObservedObject var logFeed: LogFeed
 
     var body: some View {
         let tail = live.taggedTail(domain: .display)

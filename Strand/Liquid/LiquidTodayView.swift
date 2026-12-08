@@ -2626,6 +2626,7 @@ private struct LiquidRefreshButton: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var live: LiveState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject private var motion = NoopMotionState.shared
 
     private var state: TodayRefreshState {
         let source = model.todayRefreshSource
@@ -2655,7 +2656,7 @@ private struct LiquidRefreshButton: View {
             Button {
                 model.syncActiveDevice()
             } label: {
-                icon(spinning: state == .syncing && !reduceMotion)
+                icon(spinning: state == .syncing && !motion.poseStill(reduceMotion))
                     .font(.system(size: 14, weight: .bold))
                     .foregroundStyle(state == .unavailable ? StrandPalette.textTertiary : StrandPalette.textPrimary)
                     .frame(
@@ -2670,14 +2671,19 @@ private struct LiquidRefreshButton: View {
         }
     }
 
-    /// Spinning only while a sync runs, on a timeline that exists only then.
+    /// Spinning only while a sync runs, turned by the render server (`RenderServerSpin`) at the sync ring's
+    /// rate, so the app draws nothing per frame while it offloads.
     @ViewBuilder
     private func icon(spinning: Bool) -> some View {
         let glyph = Image(systemName: "arrow.triangle.2.circlepath")
         if spinning {
-            TimelineView(.animation) { context in
-                let t = context.date.timeIntervalSinceReferenceDate
-                glyph.rotationEffect(.degrees(t.truncatingRemainder(dividingBy: 1) * 360))
+            RenderServerSpin(
+                key: "refresh",
+                size: CGSize(width: NoopMetrics.compactControlSize, height: NoopMetrics.compactControlSize)
+            ) {
+                glyph
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(StrandPalette.textPrimary)
             }
         } else {
             glyph
@@ -3173,15 +3179,17 @@ private struct LiquidBatteryButton: View {
         if case .notActiveDevice = batteryDisplay {
             EmptyView()
         } else {
-            Button { router.openDevices() } label: {
-                ChargeSyncIndicator(
-                    batteryState: indicatorState,
-                    syncing: syncing,
-                    chunks: syncChunks
-                )
+            Observing(live.syncProgress) { _ in
+                Button { router.openDevices() } label: {
+                    ChargeSyncIndicator(
+                        batteryState: indicatorState,
+                        syncing: syncing,
+                        chunks: syncChunks
+                    )
+                }
+                .nativeLiquidGlassSyncButton()
+                .accessibilityLabel(batteryAccessibility)
             }
-            .nativeLiquidGlassSyncButton()
-            .accessibilityLabel(batteryAccessibility)
             .debouncedSyncSignal(syncingRaw, into: $syncing)
             // DEBUG-gated at the CALL SITE too, not just in the body: in Release the harness must cost
             // literally nothing, rather than an async task created and immediately returned per appearance.
@@ -3224,7 +3232,7 @@ private struct LiquidBatteryButton: View {
         #if DEBUG
         if DemoSyncHarness.active { return demoChunks }
         #endif
-        return live.syncChunksThisSession
+        return live.syncProgress.shown.chunks
     }
 
     /// Never "Strap battery" alone for a no-reading state — that was indistinguishable from a real one.
@@ -3234,7 +3242,7 @@ private struct LiquidBatteryButton: View {
             // twin and `SyncStatusChip` already use. Reusing that exact key also means this read-out
             // inherits its existing translations rather than adding an untranslated variant.
             //
-            // The SAME accessor the ring draws from, not `live.syncChunksThisSession` directly: in
+            // The SAME accessor the ring draws from, not the live count directly: in
             // Release the two are identical, but under `--demo-sync` reading LiveState here would have
             // VoiceOver announcing a real count while the ring showed the synthetic one — i.e. the
             // harness could not be used to check the read-out it exists to exercise.
@@ -3350,7 +3358,10 @@ private struct LiquidSyncStatusRow: View {
     @EnvironmentObject var live: LiveState
     var body: some View {
         if live.backfilling {
-            row(String(localized: "Strap history"), value: chunks, tone: StrandPalette.accent)
+            Observing(live.syncProgress) { progress in
+                row(String(localized: "Strap history"), value: chunks(progress.shown.chunks),
+                    tone: StrandPalette.accent)
+            }
         } else if let ts = live.lastSyncedAt {
             row(String(localized: "Strap history"),
                 value: String(localized: "Synced \(relativeAgo(ts))"), tone: StrandPalette.textPrimary)
@@ -3360,9 +3371,9 @@ private struct LiquidSyncStatusRow: View {
     /// "Syncing…" alone reads as a spinner that might be stuck; the chunk count is the cheapest available
     /// proof that the drain is actually moving. Suppressed at zero — a session that has pulled nothing yet
     /// should not claim "0 chunks pulled" as if that were progress.
-    private var chunks: String {
-        live.syncChunksThisSession > 0
-            ? String(localized: "Syncing… \(live.syncChunksThisSession) chunks")
+    private func chunks(_ n: Int) -> String {
+        n > 0
+            ? String(localized: "Syncing… \(n) chunks")
             : String(localized: "Syncing…")
     }
 

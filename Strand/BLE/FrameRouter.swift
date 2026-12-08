@@ -749,11 +749,28 @@ public final class FrameRouter {
     /// byte compare per frame. Family-aware (WHOOP4 type @[4], 5/MG @[8]).
     func mirrorStrapConsoleIfPresent(frame: [UInt8]) {
         guard frameTypeName(frame, family: family) == "CONSOLE_LOGS" else { return }
+        // The echo gate BEFORE the parse: with it shut, all a line is needed for is the session's count.
+        guard echoStrapConsole() else {
+            if FrameRouter.consoleFrameHasText(frame, family: family) { suppressedConsoleLines += 1 }
+            return
+        }
         let parsed = parseFrame(frame, family: family)
         // The full verdict, in one step — the frame is parsed right here, so `ok` already covers the
         // payload CRC32 the second condition used to check separately.
         guard parsed.ok else { return }
         appendStrapConsole(parsed)
+    }
+
+    /// Whether a CONSOLE_LOGS frame is intact and carries text: exactly the frames `appendStrapConsole`
+    /// would count, without building their fields. The text starts at byte 11 and stops one byte before the
+    /// CRC32 on a 4.0; on a 5/MG it starts at byte 21 and is NUL padded up to the CRC32.
+    nonisolated static func consoleFrameHasText(_ frame: [UInt8], family: DeviceFamily) -> Bool {
+        guard verifyFrame(frame, family: family).ok else { return false }
+        let trailer = frame.count - 4
+        switch family {
+        case .whoop4: return trailer - 1 > 11
+        case .whoop5: return trailer > 21 && frame[21..<trailer].contains { $0 != 0 }
+        }
     }
 
     /// Count one rejected frame and say something about it exactly once (D3).

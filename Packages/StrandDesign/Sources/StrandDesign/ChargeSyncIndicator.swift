@@ -83,6 +83,10 @@ public struct ChargeSyncIndicator: View {
     @State private var pillProgress = 0.0
     @State private var endingSync = false
     @State private var animationActive = false
+    /// True once the entry has landed and until the wind-down starts: the ring is then a still arc turned by
+    /// the render server, with no timeline behind it.
+    @State private var steady = false
+    @State private var steadyTask: Task<Void, Never>?
     @State private var showsLabel = false
     @State private var spinStartedAt: Date?
     /// Spin angle the CURRENT entry started from. The entry sweeps `(spin − this) · eased`, never the raw
@@ -231,6 +235,7 @@ public struct ChargeSyncIndicator: View {
                 ending: endingSync,
                 active: animationActive,
                 reducedMotion: poseStill,
+                steady: steady,
                 percent: percent,
                 charging: charging,
                 batteryTint: Self.ringColor(percent),
@@ -293,34 +298,37 @@ public struct ChargeSyncIndicator: View {
     /// gives: it is always in the tree here, at opacity 0 when no sync runs.
     @ViewBuilder
     private var syncingContents: some View {
-        if animationActive && !poseStill {
-            TimelineView(.animation(minimumInterval: StrandMotion.syncIndicatorFrameInterval)) { timeline in
-                spinner(at: timeline.date)
-            }
-        } else {
-            spinner(at: Date())
-        }
-    }
-
-    private func spinner(at date: Date) -> some View {
-        let phase = syncPhase(at: date)
-        return ZStack {
+        ZStack {
             Circle()
                 .stroke(
                     StrandPalette.liquidHeart.opacity(SyncRing.trackOpacity),
                     lineWidth: SyncRing.trackWidth
                 )
                 .padding(NoopMetrics.syncIndicatorArcInset)
-            Circle()
-                .trim(from: 0, to: phase.arc)
-                .stroke(
-                    StrandPalette.liquidHeart,
-                    style: StrokeStyle(lineWidth: SyncRing.spinnerWidth, lineCap: .round)
-                )
-                .rotationEffect(.degrees(phase.degrees - 90))
-                .padding(NoopMetrics.syncIndicatorArcInset)
+            if animationActive && !poseStill {
+                RenderServerSpin(
+                    key: "sync",
+                    size: CGSize(width: NoopMetrics.compactControlSize, height: NoopMetrics.compactControlSize),
+                    epoch: spinStartedAt ?? Date()
+                ) {
+                    stillSpinnerArc
+                }
+            } else {
+                stillSpinnerArc
+            }
             chunkNumber
         }
+    }
+
+    private var stillSpinnerArc: some View {
+        Circle()
+            .trim(from: 0, to: StrandMotion.syncIndicatorSpinnerArcTurns)
+            .stroke(
+                StrandPalette.liquidHeart,
+                style: StrokeStyle(lineWidth: SyncRing.spinnerWidth, lineCap: .round)
+            )
+            .rotationEffect(.degrees(-90))
+            .padding(NoopMetrics.syncIndicatorArcInset)
     }
 
     /// The chunk tally inside the spinner, sharing the battery percentage's font and centre so the two
@@ -350,6 +358,7 @@ public struct ChargeSyncIndicator: View {
     /// there), and by `onDisappear`, so "at rest" means one thing rather than three hand-written
     /// approximations of it.
     private func finishSyncImmediately() {
+        leaveSteady()
         visualProgress = 0
         pillProgress = 0
         showsLabel = false
@@ -402,6 +411,15 @@ public struct ChargeSyncIndicator: View {
         } else {
             spinStartedAt = Date()
             animationActive = true
+            // Hand the ring to the render server once the entry has played out.
+            steadyTask?.cancel()
+            steadyTask = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: UInt64(
+                    (StrandMotion.syncIndicatorMorphDuration + StrandMotion.syncIndicatorExitSettleMargin)
+                        * 1_000_000_000))
+                guard !Task.isCancelled else { return }
+                steady = true
+            }
             // A fresh clock reads ~0°, so the entry sweeps from the battery ring exactly as designed.
             spinBaseDegrees = 0
         }
@@ -522,6 +540,7 @@ public struct ChargeSyncIndicator: View {
                 + (atStart.degrees - spinBaseDegrees)
                 - atStart.arc * 360
             exitStartArc = atStart.arc
+            leaveSteady()
             endingSync = true
             // Linear in time on purpose: `exitBody` applies the deceleration curve analytically, so what
             // it draws is that curve rather than two easings composed on top of each other.
@@ -546,6 +565,12 @@ public struct ChargeSyncIndicator: View {
 
     private func syncPhase(at date: Date) -> (degrees: Double, arc: Double) {
         StrandMotion.syncIndicatorPhase(since: spinStartedAt, at: date, posed: poseStill)
+    }
+
+    private func leaveSteady() {
+        steadyTask?.cancel()
+        steadyTask = nil
+        steady = false
     }
 
     private func animate(_ animation: Animation?, changes: () -> Void) {
@@ -607,6 +632,7 @@ private struct ChargeSyncMorph: View, Animatable {
     let ending: Bool
     let active: Bool
     let reducedMotion: Bool
+    let steady: Bool
     let percent: Double
     let charging: Bool
     /// Slack past the arc's head where its colour is held constant, so the round lineCap that overhangs
@@ -633,10 +659,44 @@ private struct ChargeSyncMorph: View, Animatable {
         // CPU-seconds a minute (iPhone 17 Pro simulator); drawn as a still frame, 0.07.
         if !active || reducedMotion {
             frame(at: Date())
+        } else if steady && !ending {
+            steadyBody
         } else {
             TimelineView(.animation(minimumInterval: StrandMotion.syncIndicatorFrameInterval)) { timeline in
                 frame(at: timeline.date)
             }
+        }
+    }
+
+    /// The landed entry, held: the same track, arc and chunk tally `entryBody` ends on, with only the arc
+    /// turning. The arc's still angle plus the render server's `(now - spinStartedAt)` turns is exactly the
+    /// angle `entryBody` and the wind-down compute from the clock.
+    private var steadyBody: some View {
+        let arc = StrandMotion.syncIndicatorSpinnerArcTurns
+        let tail = (max(0.02, min(1, percent / 100)) - arc) * 360 - spinBaseDegrees
+        let inset = NoopMetrics.syncIndicatorArcInset
+        return ZStack {
+            Circle()
+                .stroke(
+                    StrandPalette.liquidHeart.opacity(SyncRing.trackOpacity),
+                    lineWidth: SyncRing.trackWidth
+                )
+                .padding(inset)
+            RenderServerSpin(
+                key: [tail, percent],
+                size: CGSize(width: NoopMetrics.compactControlSize, height: NoopMetrics.compactControlSize),
+                epoch: spinStartedAt ?? Date()
+            ) {
+                Circle()
+                    .trim(from: 0, to: arc)
+                    .stroke(
+                        arcSweep(tint: 1, arc: arc),
+                        style: StrokeStyle(lineWidth: SyncRing.width(eased: 1), lineCap: .round)
+                    )
+                    .rotationEffect(.degrees(tail - 90))
+                    .padding(inset)
+            }
+            chunkNumber(opacity: 1)
         }
     }
 

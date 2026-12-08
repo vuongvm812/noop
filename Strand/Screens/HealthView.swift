@@ -176,7 +176,7 @@ private struct SyncStatusSection: View {
     @ViewBuilder private var statusRow: some View {
         if live.backfilling {
             // Reuse the shared in-progress affordance so this matches every other "syncing history" surface.
-            SyncingHistoryNote(chunks: live.syncChunksThisSession)
+            Observing(live.syncProgress) { SyncingHistoryNote(chunks: $0.shown.chunks) }
         } else if !live.connected {
             StatePill("No strap connected", tone: .neutral, showsDot: false)
         } else if let last = live.lastSyncedAt {
