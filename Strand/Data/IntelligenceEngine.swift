@@ -954,7 +954,7 @@ final class IntelligenceEngine: ObservableObject {
     /// live night can be scored against your norm.
     func analyzeRecent(maxDays: Int = 21, force: Bool = true, skipIfUnchanged: Bool = false,
                        triggerLabel: String? = nil, preserveUnscoredHistory: Bool = false,
-                       onPersisted: (() -> Void)? = nil) async {
+                       publishes: Bool = true, onPersisted: (() -> Void)? = nil) async {
         // #899-A: a concurrent pass already holds the lock. A NON-forced idle tick is safe to drop (the
         // in-flight pass already covers the same window). But a FORCED call is a real update path (a
         // post-backfill rescore after a sync) , dropping it would leave a freshly-synced night unscored
@@ -3252,7 +3252,8 @@ final class IntelligenceEngine: ObservableObject {
         // Reload the dashboard caches so the freshly computed scores show up immediately. A heal-only
         // pass (#899 dedup deleted stale session rows but no daily changed) must refresh too, so the
         // Sleep tab stops showing the removed duplicates right away.
-        if !dailies.isEmpty || !healDropped.isEmpty { await repo.refresh() }
+        // `publishes: false` is a caller that reloads the caches itself once the rest of its work is done.
+        if publishes, !dailies.isEmpty || !healDropped.isEmpty { await repo.refresh() }
 
         markPostLoopPhase("workouts")
         // #836/#sleep-sync: record the complete raw-analysis fingerprint this run scored against, so a later

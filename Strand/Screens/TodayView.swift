@@ -1474,11 +1474,11 @@ struct TodayView: View {
 
     var body: some View {
         ScreenScaffold(title: scaffoldTitle, onRefresh: {
-                           // A pull is a full manual sync, held until its recompute is published.
+                           // A pull is a full manual sync. The spinner goes once the request is taken; the
+                           // recompute reloads Today through `refreshSeq` when it publishes.
                            // `AppModel.shared`, so Today does not observe AppModel's heartbeat churn.
                            AppModel.shared?.syncActiveDevice()
-                           await AppModel.shared?.awaitManualSync()
-                           await repo.refresh()
+                           await AppModel.shared?.awaitManualSyncRelease()
                        },
                        // PERF (scroll): lazy column so the scaffold materialises Today's content on demand.
                        // Today supplies its own inner eager VStack (below), so the staggered section reveal is

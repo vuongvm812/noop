@@ -10,6 +10,9 @@ import WhoopStore
 ///
 /// A paired Garmin watch that is the active device reports its own Body Battery, which wins: nothing is
 /// computed, written or removed then.
+///
+/// The reads, merges and scoring run on `BodyBatteryWorker`, off the main actor; the entry points here only
+/// capture which ids the repository reads.
 enum BodyBatteryLoader {
 
     static let chargedKey = "body_battery_charged"
@@ -33,34 +36,32 @@ enum BodyBatteryLoader {
         let isGarmin: Bool
     }
 
-    /// What a computation was made from, so an unchanged day is not read and scored again.
-    private struct Memo {
-        let signature: String
-        let result: BodyBatteryEngine.Result?
+    /// The ids `Repository`'s reads union, captured on the main actor for the worker.
+    struct Sources: Sendable {
+        let deviceId: String
+        let importedReadIds: [String]
+        let computedReadIds: [String]
+        let historyReadIds: [String]
+
+        @MainActor
+        init(_ repo: Repository) {
+            deviceId = repo.deviceId
+            importedReadIds = repo.importedReadIds
+            computedReadIds = repo.computedReadIds
+            historyReadIds = repo.historyReadIds
+        }
     }
 
-    @MainActor private static var memos: [String: Memo] = [:]
-
     /// The selected day's reading: the Garmin watch's samples when it is active, else NOOP's series.
-    /// nil when the day has nothing to show.
+    /// nil when the day has nothing to show, or the calling task was cancelled.
     @MainActor
     static func reading(repo: Repository, profile: ProfileStore, dayStart: Date,
-                        now: Date = Date(), calendar: Calendar = .current) async -> Reading? {
+                        now: Date = Date(), calendar: Calendar = .current,
+                        worker: BodyBatteryWorker = .shared) async -> Reading? {
         guard let store = await repo.storeHandle() else { return nil }
-        let from = Int(dayStart.timeIntervalSince1970)
-        if let watchId = activeGarminId(store: store, repo: repo) {
-            let to = nextDayStart(dayStart, calendar) - 1
-            let samples = (try? await store.deviceMetricSamples(deviceId: watchId, kind: .bodyBattery,
-                                                                from: from, to: to)) ?? []
-            let points = samples.map { BodyBatteryEngine.Point(ts: $0.ts, level: $0.value) }
-            return points.last.map { Reading(points: points, level: $0.level, isGarmin: true) }
-        }
-        let key = WeeklyDigestLoader.dayKey(from, calendar)
-        guard let scores = try? await scores(from: key, to: key, repo: repo, store: store, calendar: calendar),
-              let result = await update(key, scores: scores, repo: repo, store: store,
-                                        maxHR: Double(profile.hrMax), now: now, calendar: calendar)
-        else { return nil }
-        return Reading(points: result.points, level: result.endLevel, isGarmin: false)
+        return await worker.reading(
+            sources: Sources(repo), store: store, dayStart: dayStart, maxHR: Double(profile.hrMax),
+            now: now, calendar: calendar)
     }
 
     /// The scoring pass's half, run after its scores and sleep sessions are stored: the most recent
@@ -68,17 +69,114 @@ enum BodyBatteryLoader {
     /// Each day is banked as soon as it is computed.
     @MainActor
     static func persistDays(_ days: [String], repo: Repository, store: WhoopStore, maxHR: Double,
-                            now: Date = Date(), calendar: Calendar = .current) async {
-        let recent = days.sorted().suffix(passDays)
-        guard activeGarminId(store: store, repo: repo) == nil,
+                            now: Date = Date(), calendar: Calendar = .current,
+                            worker: BodyBatteryWorker = .shared) async {
+        await worker.persistDays(days, sources: Sources(repo), store: store, maxHR: maxHR,
+                                                   now: now, calendar: calendar)
+    }
+
+    /// NOOP's computed overnight recharge per day in the range.
+    @MainActor
+    static func computedRecharge(store: WhoopStore, from: String, to: String) async -> [String: Double] {
+        let rows = (try? await store.metricSeries(deviceId: computedId, key: rechargeKey,
+                                                  from: from, to: to)) ?? []
+        return Dictionary(rows.map { ($0.day, $0.value) }, uniquingKeysWith: { _, b in b })
+    }
+}
+
+/// `BodyBatteryLoader`'s work, run off the main actor. Not serialised across awaits: a Today reading and a
+/// pass can interleave on a day, which the next pass settles.
+actor BodyBatteryWorker {
+
+    static let shared = BodyBatteryWorker()
+
+    private typealias Loader = BodyBatteryLoader
+    private typealias Sources = BodyBatteryLoader.Sources
+
+    /// What a computation was made from, so an unchanged day is not read and scored again.
+    private struct Memo {
+        let signature: String
+        let result: BodyBatteryEngine.Result?
+    }
+
+    /// What survives a launch: enough to leave an unchanged day's stored figures alone, not to draw it.
+    private struct Banked: Codable, Equatable {
+        let signature: String
+        let figures: [String: Double]
+    }
+
+    private struct Ledger: Codable {
+        var build: String
+        var days: [String: Banked]
+    }
+
+    private let ledgerKey: String
+
+    /// The app uses `shared`; a test takes its own, so nothing else moves its counts.
+    init(ledgerKey: String = "bodyBattery.ledger.v1") {
+        self.ledgerKey = ledgerKey
+    }
+
+    private var memos: [String: Memo] = [:]
+    private var ledger: Ledger?
+    /// Rows upserted or deleted, and days run through the engine, since the process began. For tests.
+    private(set) var rowsWritten = 0
+    private(set) var daysScored = 0
+
+    /// The engine can change without the data doing so, so the record holds for one executable only.
+    private static let build: String = {
+        let info = Bundle.main.infoDictionary
+        let modified = Bundle.main.executableURL.flatMap {
+            try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date
+        }
+        return "\(info?["CFBundleShortVersionString"] ?? "")-\(info?["CFBundleVersion"] ?? "")-"
+            + "\(modified?.timeIntervalSince1970 ?? 0)"
+    }()
+
+    /// Drop the in-memory memos only, as a relaunch does.
+    func forgetMemos() {
+        memos.removeAll()
+        ledger = nil
+    }
+
+    func reset() {
+        forgetMemos()
+        UserDefaults.standard.removeObject(forKey: ledgerKey)
+    }
+
+    func reading(sources: BodyBatteryLoader.Sources, store: WhoopStore, dayStart: Date, maxHR: Double,
+                 now: Date, calendar: Calendar) async -> BodyBatteryLoader.Reading? {
+        guard !Task.isCancelled else { return nil }
+        let from = Int(dayStart.timeIntervalSince1970)
+        if let watchId = activeGarminId(store: store, sources: sources) {
+            let to = nextDayStart(dayStart, calendar) - 1
+            let samples = (try? await store.deviceMetricSamples(deviceId: watchId, kind: .bodyBattery,
+                                                                from: from, to: to)) ?? []
+            let points = samples.map { BodyBatteryEngine.Point(ts: $0.ts, level: $0.value) }
+            return points.last.map { .init(points: points, level: $0.level, isGarmin: true) }
+        }
+        let key = WeeklyDigestLoader.dayKey(from, calendar)
+        guard let scores = try? await scores(from: key, to: key, sources: sources, store: store, calendar: calendar),
+              let result = await update(key, scores: scores, sources: sources, store: store,
+                                        maxHR: maxHR, now: now, calendar: calendar, needsSeries: true)
+        else { return nil }
+        return .init(points: result.points, level: result.endLevel, isGarmin: false)
+    }
+
+    func persistDays(_ days: [String], sources: BodyBatteryLoader.Sources, store: WhoopStore, maxHR: Double,
+                     now: Date, calendar: Calendar) async {
+        let recent = days.sorted().suffix(Loader.passDays)
+        guard activeGarminId(store: store, sources: sources) == nil,
               let first = recent.first, let last = recent.last,
-              let scores = try? await scores(from: first, to: last, repo: repo, store: store, calendar: calendar)
+              let scores = try? await scores(from: first, to: last, sources: sources, store: store,
+                                             calendar: calendar)
         else { return }
         var paceMark = DispatchTime.now().uptimeNanoseconds
         for key in recent {
+            guard !Task.isCancelled else { return }
             await RescoreBackgroundScheduler.paceIfBackgrounded(since: &paceMark)
-            _ = await update(key, scores: scores, repo: repo, store: store,
-                             maxHR: maxHR, now: now, calendar: calendar)
+            _ = await update(key, scores: scores, sources: sources, store: store,
+                             maxHR: maxHR, now: now, calendar: calendar, needsSeries: false)
         }
     }
 
@@ -121,39 +219,38 @@ enum BodyBatteryLoader {
     /// underneath. Read from the store rather than the published caches, which the pass has not reloaded
     /// yet and Today may not have loaded at all. Throws when a read fails, so a failure is never taken
     /// for an absent value.
-    @MainActor
-    private static func scores(from: String, to: String, repo: Repository, store: WhoopStore,
+    private func scores(from: String, to: String, sources: Sources, store: WhoopStore,
                                calendar: Calendar) async throws -> Scores {
-        let oldest = WeeklyDigestEngine.addDays(from, -hrvBaselineDays)
+        let oldest = WeeklyDigestEngine.addDays(from, -Loader.hrvBaselineDays)
         guard let oldestTs = WeeklyDigestLoader.dayStart(oldest, calendar),
               let newestTs = WeeklyDigestLoader.dayStart(to, calendar) else { throw ReadFailed() }
         let lo = oldestTs - 86_400, hi = newestTs + 2 * 86_400
-        let rawIds = try rawIds(store: store, repo: repo)
+        let rawIds = try rawIds(store: store, sources: sources)
         let computedSleeps = try await sleepBlocks(rawIds.map { $0 + "-noop" }, store: store, from: lo, to: hi)
         let sleeps = SleepMerge.fillingGaps(
             mergedSleeps(imported: try await sleepBlocks(rawIds, store: store, from: lo, to: hi),
                          computed: computedSleeps),
-            history: try await sleepBlocks(repo.historyReadIds, store: store, from: lo, to: hi),
+            history: try await sleepBlocks(sources.historyReadIds, store: store, from: lo, to: hi),
             endDay: Repository.localEndDayKey)
 
-        let imported = try await dailyRows(repo.importedReadIds, store: store, from: oldest, to: to)
-        let computed = try await dailyRows(repo.computedReadIds, store: store, from: oldest, to: to)
+        let imported = try await dailyRows(sources.importedReadIds, store: store, from: oldest, to: to)
+        let computed = try await dailyRows(sources.computedReadIds, store: store, from: oldest, to: to)
         let daily = Repository.foldWearableHistory(
             Repository.mergeDaily(imported: imported, computed: computed,
                                   userEditedDays: Repository.userEditedDays(computedSleeps)),
-            history: try await dailyRows(repo.historyReadIds, store: store, from: oldest, to: to))
+            history: try await dailyRows(sources.historyReadIds, store: store, from: oldest, to: to))
 
         let restKey = "sleep_performance"
-        let importedRestIds = repo.importedReadIds
-            + (WearableHistory.seriesKeyAllowed(restKey) ? repo.historyReadIds : [])
+        let importedRestIds = sources.importedReadIds
+            + (WearableHistory.seriesKeyAllowed(restKey) ? sources.historyReadIds : [])
         return Scores(
             daily: Dictionary(daily.map { ($0.day, $0) }, uniquingKeysWith: { _, b in b }),
             importedRest: try await series(restKey, ids: importedRestIds, store: store, from: from, to: to),
-            computedRest: try await series(restKey, ids: repo.computedReadIds, store: store, from: from, to: to),
+            computedRest: try await series(restKey, ids: sources.computedReadIds, store: store, from: from, to: to),
             sleeps: sleeps)
     }
 
-    private static func dailyRows(_ ids: [String], store: WhoopStore,
+    private func dailyRows(_ ids: [String], store: WhoopStore,
                                   from: String, to: String) async throws -> [DailyMetric] {
         var lists: [[DailyMetric]] = []
         for id in ids { lists.append(try await store.dailyMetrics(deviceId: id, from: from, to: to)) }
@@ -161,7 +258,7 @@ enum BodyBatteryLoader {
     }
 
     /// One value per day, the earlier id winning.
-    private static func series(_ key: String, ids: [String], store: WhoopStore,
+    private func series(_ key: String, ids: [String], store: WhoopStore,
                                from: String, to: String) async throws -> [String: Double] {
         var out: [String: Double] = [:]
         for id in ids {
@@ -173,7 +270,7 @@ enum BodyBatteryLoader {
         return out
     }
 
-    private static func sleepBlocks(_ ids: [String], store: WhoopStore,
+    private func sleepBlocks(_ ids: [String], store: WhoopStore,
                                     from: Int, to: Int) async throws -> [CachedSleepSession] {
         var blocks: [CachedSleepSession] = []
         for id in ids { blocks += try await store.sleepSessions(deviceId: id, from: from, to: to, limit: 4000) }
@@ -183,7 +280,7 @@ enum BodyBatteryLoader {
     /// Imported blocks, plus the computed ones that overlap none of them: a union of the two would
     /// lengthen the night wherever their bounds differ. A hand-edited computed block replaces the import
     /// it overlaps, so a trimmed night stays trimmed.
-    private static func mergedSleeps(imported: [CachedSleepSession],
+    private func mergedSleeps(imported: [CachedSleepSession],
                                      computed: [CachedSleepSession]) -> [CachedSleepSession] {
         func overlaps(_ s: CachedSleepSession, _ others: [CachedSleepSession]) -> Bool {
             others.contains { s.effectiveStartTs < $0.endTs && $0.effectiveStartTs < s.endTs }
@@ -195,11 +292,10 @@ enum BodyBatteryLoader {
 
     /// The ids `Repository`'s raw-stream facades read, resolved here so that a failed registry read
     /// throws instead of narrowing the list.
-    @MainActor
-    private static func rawIds(store: WhoopStore, repo: Repository) throws -> [String] {
+    private func rawIds(store: WhoopStore, sources: Sources) throws -> [String] {
         let whoops = try DeviceRegistryStore(dbQueue: store.registryWriter).all()
             .filter { $0.brand.caseInsensitiveCompare("WHOOP") == .orderedSame }.map(\.id)
-        return Repository.rawWhoopSourceIds(activeDeviceId: repo.deviceId, registeredWhoopIds: whoops)
+        return Repository.rawWhoopSourceIds(activeDeviceId: sources.deviceId, registeredWhoopIds: whoops)
     }
 
     // MARK: - One day
@@ -207,118 +303,165 @@ enum BodyBatteryLoader {
     private struct ReadFailed: Error {}
 
     /// Compute one day and bring its stored rows into line with the answer. When a read fails, nothing is
-    /// written or removed.
-    @MainActor
-    private static func update(_ key: String, scores: Scores, repo: Repository, store: WhoopStore,
-                               maxHR: Double, now: Date, calendar: Calendar) async -> BodyBatteryEngine.Result? {
+    /// written or removed. Without `needsSeries`, a day whose inputs and stored figures both match the record
+    /// is left as it is and answers nil.
+    private func update(_ key: String, scores: Scores, sources: Sources, store: WhoopStore, maxHR: Double,
+                        now: Date, calendar: Calendar, needsSeries: Bool) async -> BodyBatteryEngine.Result? {
         do {
-            let result = try await day(key, scores: scores, repo: repo, store: store,
-                                       maxHR: maxHR, now: now, calendar: calendar)
-            try await persist(result, day: key, store: store)
+            guard let from = WeeklyDigestLoader.dayStart(key, calendar) else { return nil }
+            let start = Date(timeIntervalSince1970: TimeInterval(from))
+            let end = min(nextDayStart(start, calendar), Int(now.timeIntervalSince1970))
+            let ids = try rawIds(store: store, sources: sources)
+            var worn = false
+            for id in ids where !worn && end > from {
+                worn = try await store.hasHrInWindow(deviceId: id, from: from, to: end - 1)
+            }
+            guard worn else {
+                memos[key] = nil
+                forget(key)
+                try await persist([:], day: key, store: store)
+                return nil
+            }
+
+            let daily = scores.daily[key]
+            let rest = scores.rest(key)
+            let hrvRatio = scores.hrvRatio(key)
+            let previous = WeeklyDigestEngine.addDays(key, -1)
+            let previousEnd = try await store.metricSeries(deviceId: Loader.computedId, key: Loader.endKey,
+                                                           from: previous, to: previous).last?.value
+            let sleeps = scores.sleeps.filter { $0.startTs >= from - 86_400 && $0.startTs <= end }
+                .map { BodyBatteryEngine.SleepSpan(start: $0.effectiveStartTs, end: $0.endTs) }
+            let tz = calendar.timeZone.secondsFromGMT(for: start)
+
+            // Every raw stream the engine reads (an offload commits HR before R-R and motion), then every
+            // other input that can move. The end moves the series by whole slots.
+            var streams: [String] = []
+            for id in ids {
+                try Task.checkCancellation()
+                let hr = try await store.hrFingerprint(deviceId: id, from: from, to: end - 1)
+                let others = try await store.dayStreamFingerprint(deviceId: id, from: from, to: end - 1)
+                streams.append("\(id):\(hr.count):\(hr.maxTs):\(others)")
+            }
+            let signature = (streams + ["\(from)", "\((end - from) / BodyBatteryEngine.slotSeconds)", "\(tz)",
+                                        "\(daily?.recovery ?? -1)", "\(rest ?? -1)", "\(previousEnd ?? -1)",
+                                        "\(hrvRatio ?? -1)", "\(daily?.restingHr ?? -1)", "\(maxHR)",
+                                        sleeps.map { "\($0.start)-\($0.end)" }.joined(separator: ",")])
+                .joined(separator: "|")
+
+            if let memo = memos[key], memo.signature == signature {
+                try await persist(Self.figures(memo.result), day: key, store: store)
+                return memo.result
+            }
+            if !needsSeries, let banked = banked(key), banked.signature == signature,
+               try await stored(key, store: store) == banked.figures {
+                return nil
+            }
+
+            try Task.checkCancellation()
+            let hr = try await Repository.hrUnion(store: store, deviceId: sources.deviceId, ids: ids,
+                                                  from: from, to: end - 1, limit: 200_000, strict: true)
+            // The rows are there, so an empty read is a failed one.
+            guard !hr.isEmpty else { throw ReadFailed() }
+            let rr = try await Repository.rrUnion(store: store, deviceId: sources.deviceId, ids: ids,
+                                                  from: from, to: end - 1, limit: 200_000, strict: true)
+            let gravity = try await Repository.gravityUnion(store: store, ids: ids, from: from, to: end - 1,
+                                                            limit: 200_000, strict: true)
+            try Task.checkCancellation()
+            let charge = daily?.recovery
+            let restingHR = daily?.restingHr.map(Double.init) ?? StrainScorer.defaultRestingHR
+            let result = await runUnescalated {
+                BodyBatteryEngine.computeFromStreams(BodyBatteryEngine.Inputs(
+                    dayStartTs: from, endTs: end, charge: charge, rest: rest, previousEnd: previousEnd,
+                    hrvRatio: hrvRatio, sleeps: sleeps, hr: hr, gravity: gravity,
+                    restingHR: restingHR, maxHR: maxHR), rr: rr, tzOffsetSeconds: tz)
+            }
+            daysScored += 1
+            memos[key] = Memo(signature: signature, result: result)
+            // A cancelled task writes nothing; the memo spares the next one the compute.
+            try Task.checkCancellation()
+            let figures = Self.figures(result)
+            try await persist(figures, day: key, store: store)
+            bank(key, Banked(signature: signature, figures: figures))
             return result
         } catch {
             return nil
         }
     }
 
-    /// One day through the engine, or nil without heart rate: a day the strap was not worn has no
-    /// reserve to report, whatever scores an import gave it.
-    @MainActor
-    private static func day(_ key: String, scores: Scores, repo: Repository, store: WhoopStore,
-                            maxHR: Double, now: Date, calendar: Calendar) async throws -> BodyBatteryEngine.Result? {
-        guard let from = WeeklyDigestLoader.dayStart(key, calendar) else { throw ReadFailed() }
-        let start = Date(timeIntervalSince1970: TimeInterval(from))
-        let end = min(nextDayStart(start, calendar), Int(now.timeIntervalSince1970))
-        guard end > from else { return nil }
-        let ids = try rawIds(store: store, repo: repo)
-        var worn = false
-        for id in ids where !worn {
-            worn = try await store.hasHrInWindow(deviceId: id, from: from, to: end - 1)
-        }
-        guard worn else {
-            memos[key] = nil
-            return nil
-        }
-
-        let daily = scores.daily[key]
-        let rest = scores.rest(key)
-        let hrvRatio = scores.hrvRatio(key)
-        let previous = WeeklyDigestEngine.addDays(key, -1)
-        let previousEnd = try await store.metricSeries(deviceId: computedId, key: endKey,
-                                                       from: previous, to: previous).last?.value
-        let sleeps = scores.sleeps.filter { $0.startTs >= from - 86_400 && $0.startTs <= end }
-            .map { BodyBatteryEngine.SleepSpan(start: $0.effectiveStartTs, end: $0.endTs) }
-        let tz = calendar.timeZone.secondsFromGMT(for: start)
-
-        // Every raw stream the engine reads (an offload commits HR before R-R and motion), then every
-        // other input that can move. The end moves the series by whole slots.
-        var streams: [String] = []
-        for id in ids {
-            let hr = try await store.hrFingerprint(deviceId: id, from: from, to: end - 1)
-            let others = try await store.dayStreamFingerprint(deviceId: id, from: from, to: end - 1)
-            streams.append("\(id):\(hr.count):\(hr.maxTs):\(others)")
-        }
-        let signature = (streams + ["\(from)", "\((end - from) / BodyBatteryEngine.slotSeconds)", "\(tz)",
-                                    "\(daily?.recovery ?? -1)", "\(rest ?? -1)", "\(previousEnd ?? -1)",
-                                    "\(hrvRatio ?? -1)", "\(daily?.restingHr ?? -1)", "\(maxHR)",
-                                    sleeps.map { "\($0.start)-\($0.end)" }.joined(separator: ",")])
-            .joined(separator: "|")
-        if let memo = memos[key], memo.signature == signature { return memo.result }
-
-        let hr = await repo.hrSamples(from: from, to: end - 1, limit: 200_000)
-        // The rows are there, so an empty read is a failed one.
-        guard !hr.isEmpty else { throw ReadFailed() }
-        let rr = await repo.rrIntervals(from: from, to: end - 1, limit: 200_000)
-        let gravity = await repo.gravitySamplesUnion(from: from, to: end - 1, limit: 200_000)
-        let charge = daily?.recovery
-        let restingHR = daily?.restingHr.map(Double.init) ?? StrainScorer.defaultRestingHR
-        let result = await runUnescalated {
-            BodyBatteryEngine.computeFromStreams(BodyBatteryEngine.Inputs(
-                dayStartTs: from, endTs: end, charge: charge, rest: rest, previousEnd: previousEnd,
-                hrvRatio: hrvRatio, sleeps: sleeps, hr: hr, gravity: gravity,
-                restingHR: restingHR, maxHR: maxHR), rr: rr, tzOffsetSeconds: tz)
-        }
-        memos[key] = Memo(signature: signature, result: result)
-        return result
+    private static func figures(_ result: BodyBatteryEngine.Result?) -> [String: Double] {
+        guard let r = result else { return [:] }
+        var out = [Loader.chargedKey: r.charged, Loader.drainedKey: r.drained, Loader.endKey: r.endLevel]
+        out[Loader.rechargeKey] = r.overnightRecharge
+        return out
     }
 
-    /// Write the day's figures, and remove the ones an earlier computation left that this one no longer has.
-    private static func persist(_ result: BodyBatteryEngine.Result?, day: String, store: WhoopStore) async throws {
-        var points: [MetricPoint] = []
-        if let r = result {
-            points.append(MetricPoint(day: day, key: chargedKey, value: r.charged))
-            points.append(MetricPoint(day: day, key: drainedKey, value: r.drained))
-            points.append(MetricPoint(day: day, key: endKey, value: r.endLevel))
-            if let recharge = r.overnightRecharge {
-                points.append(MetricPoint(day: day, key: rechargeKey, value: recharge))
-            }
+    private func stored(_ day: String, store: WhoopStore) async throws -> [String: Double] {
+        var out: [String: Double] = [:]
+        for key in [Loader.chargedKey, Loader.drainedKey, Loader.endKey, Loader.rechargeKey] {
+            out[key] = try await store.metricSeries(deviceId: Loader.computedId, key: key,
+                                                    from: day, to: day).first?.value
         }
-        if !points.isEmpty { _ = try await store.upsertMetricSeries(points, deviceId: computedId) }
-        let written = Set(points.map(\.key))
-        for key in [chargedKey, drainedKey, endKey, rechargeKey] where !written.contains(key) {
-            _ = try await store.deleteMetricSeriesPoint(deviceId: computedId, day: day, key: key)
+        return out
+    }
+
+    /// Write the day's figures that differ from the stored ones, and remove the ones an earlier computation
+    /// left that this one no longer has.
+    private func persist(_ figures: [String: Double], day: String, store: WhoopStore) async throws {
+        let old = try await stored(day, store: store)
+        let points = figures.filter { old[$0.key] != $0.value }
+            .map { MetricPoint(day: day, key: $0.key, value: $0.value) }
+        if !points.isEmpty {
+            _ = try await store.upsertMetricSeries(points, deviceId: Loader.computedId)
+            rowsWritten += points.count
+        }
+        for key in old.keys where figures[key] == nil {
+            rowsWritten += try await store.deleteMetricSeriesPoint(deviceId: Loader.computedId, day: day, key: key)
         }
     }
 
-    /// NOOP's computed overnight recharge per day in the range.
-    @MainActor
-    static func computedRecharge(store: WhoopStore, from: String, to: String) async -> [String: Double] {
-        let rows = (try? await store.metricSeries(deviceId: computedId, key: rechargeKey,
-                                                  from: from, to: to)) ?? []
-        return Dictionary(rows.map { ($0.day, $0.value) }, uniquingKeysWith: { _, b in b })
+    // MARK: - Launch record
+
+    private func loadedLedger() -> Ledger {
+        if let ledger { return ledger }
+        let read = UserDefaults.standard.data(forKey: ledgerKey)
+            .flatMap { try? JSONDecoder().decode(Ledger.self, from: $0) }
+        let current = read?.build == Self.build ? read! : Ledger(build: Self.build, days: [:])
+        ledger = current
+        return current
     }
 
-    @MainActor
-    private static func activeGarminId(store: WhoopStore, repo: Repository) -> String? {
-        let active = (try? DeviceRegistryStore(dbQueue: store.registryWriter).activeDeviceId()) ?? repo.deviceId
+    private func banked(_ day: String) -> Banked? { loadedLedger().days[day] }
+
+    private func bank(_ day: String, _ entry: Banked) {
+        var next = loadedLedger()
+        guard next.days[day] != entry else { return }
+        next.days[day] = entry
+        save(next)
+    }
+
+    private func forget(_ day: String) {
+        var next = loadedLedger()
+        guard next.days.removeValue(forKey: day) != nil else { return }
+        save(next)
+    }
+
+    private func save(_ next: Ledger) {
+        var next = next
+        // Day keys sort by date; a pass only ever asks about the most recent ones.
+        for day in next.days.keys.sorted().dropLast(Loader.passDays * 2) { next.days[day] = nil }
+        ledger = next
+        if let data = try? JSONEncoder().encode(next) { UserDefaults.standard.set(data, forKey: ledgerKey) }
+    }
+
+    // MARK: - Registry
+
+    private func activeGarminId(store: WhoopStore, sources: Sources) -> String? {
+        let active = (try? DeviceRegistryStore(dbQueue: store.registryWriter).activeDeviceId()) ?? sources.deviceId
         return FusionSource.isGarminWatchId(active) ? active : nil
     }
 
-    private static func nextDayStart(_ dayStart: Date, _ calendar: Calendar) -> Int {
+    private func nextDayStart(_ dayStart: Date, _ calendar: Calendar) -> Int {
         let next = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: dayStart))
         return Int((next ?? dayStart.addingTimeInterval(86_400)).timeIntervalSince1970)
     }
-
-    @MainActor
-    static func resetForTest() { memos.removeAll() }
 }
