@@ -79,7 +79,7 @@ I don't wear a WHOOP. I wear a **Garmin**. I forked NOOP so I could get its on-d
 
 **Optional Garmin Connect sync (iOS and macOS, off until you sign in):**
 
-- Sign in under Data Sources and each Sync copies your Garmin Connect workouts and VO₂ max into the local database, merging with workouts NOOP already has.
+- Sign in under Data Sources and each Sync copies your Garmin Connect workouts (with GPS routes and laps) and VO₂ max into the local database, merging with workouts NOOP already has.
 - This is an exception to the offline, no-account design: it needs your Garmin account and contacts Garmin's servers. It only reads, and your password is not stored.
 - It uses Garmin's **unofficial** interface, so it may stop working or be blocked. See [docs/SCOPE.md](docs/SCOPE.md).
 

@@ -26,7 +26,7 @@ struct GarminCloudCard: View {
                         StatePill("Off", tone: .neutral, showsDot: false)
                     }
                 }
-                Text("Optional. Sign in with your Garmin account to copy your workouts and VO₂ max from Garmin Connect each time you sync. This contacts Garmin's servers, only reads, and uses an unofficial interface that may stop working.")
+                Text("Optional. Sign in with your Garmin account to copy your workouts (with GPS routes and laps) and VO₂ max from Garmin Connect each time you sync. This contacts Garmin's servers, only reads, and uses an unofficial interface that may stop working.")
                     .font(StrandFont.subhead).foregroundStyle(StrandPalette.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                 buttons

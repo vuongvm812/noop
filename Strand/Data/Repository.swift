@@ -3956,6 +3956,32 @@ final class Repository: ObservableObject {
         return WorkoutWatchReference.summarize(samples)
     }
 
+    /// What Garmin Connect's detail fetch stored about the session in this window (laps, ascent), or nil.
+    /// Its series live under the cloud id and are charted only where the row's own source recorded none.
+    func garminCloudDetails(from: Int, to: Int) async -> GarminCloudActivityDetails? {
+        guard to > from, let store = await ensureStore() else { return nil }
+        return await GarminCloudActivityDetails.covering(from: from, to: to, in: store)
+    }
+
+    /// The route on Garmin Connect's own row for this activity. That row is hidden when another source's row
+    /// for the same session wins the display dedup, possibly one that arrived after the route was downloaded.
+    func garminCloudRoute(of details: GarminCloudActivityDetails) async -> StoredRoute? {
+        guard let store = await ensureStore() else { return nil }
+        let rows = (try? await store.workouts(deviceId: GarminCloudWriter.deviceId,
+                                              from: details.startTs - 86_400, to: details.startTs + 86_400,
+                                              limit: 500)) ?? []
+        guard let own = rows.first(where: { $0.notes == GarminCloudWriter.note(details.activityId) })
+        else { return nil }
+        return (try? await store.workoutRoute(startTs: own.startTs, sport: own.sport)) ?? nil
+    }
+
+    /// One Garmin Connect series over a workout window, bucketed like the watch series.
+    func garminCloudBuckets(kind: DeviceMetricKind, from: Int, to: Int) async -> [MetricBucket] {
+        guard to > from, let store = await ensureStore() else { return [] }
+        return (try? await store.workoutMetricBuckets(deviceIds: [WorkoutSource.garminCloudSource], kind: kind,
+                                                      startTs: from, endTs: to)) ?? []
+    }
+
     /// Apple Health daily aggregates (steps/energy/vo2/hr).
     func appleDailyRows(days: Int = 4000) async -> [AppleDaily] {
         guard let store = await ensureStore() else { return [] }

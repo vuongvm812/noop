@@ -488,6 +488,11 @@ public enum DeviceMetricKind: String, CaseIterable, Codable, Sendable {
     case powerW = "power_w"
     /// Workout altitude in metres.
     case altitudeM = "altitude_m"
+    /// Heart rate in bpm from a downloaded activity record (Garmin Connect). A reference trace for one
+    /// workout's chart: it is not `hrSample`, so no score reads it.
+    case activityHrBpm = "activity_hr_bpm"
+    /// Workout speed in metres per second.
+    case speedMps = "speed_mps"
 }
 
 /// One time-stamped value of a watch-computed series, persisted to `deviceMetricSample` keyed by

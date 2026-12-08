@@ -209,13 +209,16 @@ final class TrackFilter {
 
 // MARK: - Finished and in-flight routes
 
-/// A waypoint with the measurements captured by CoreLocation. Accuracy is horizontal metres and time is
+/// A waypoint with its measurements. Accuracy is horizontal metres (negative when the source gave none, as
+/// for a downloaded route, which keeps it out of HealthKit export) and time is
 /// milliseconds since epoch, matching `RawFix` without introducing CoreLocation into persisted data.
 struct WorkoutRoutePoint: Equatable, Codable {
     var lat: Double
     var lon: Double
     var accuracyM: Double
     var tMs: Int64
+    /// Elevation in metres, when the source gave one.
+    var eleM: Double? = nil
 }
 
 /// The route persisted for one finished workout: an encoded polyline, its GPS distance, and (when

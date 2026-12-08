@@ -89,6 +89,14 @@ enum GarminCloudWriter {
             && (WorkoutSource.sportKey(other.sport) != "activity" || WorkoutSource.sportKey(cloud.sport) == "activity")
     }
 
+    /// Which of the other sources' `rows` matching `cloud` stands for it: the richest that can replace it,
+    /// else the richest.
+    static func shown(_ rows: [WorkoutRow], cloud: WorkoutRow) -> Int? {
+        let replacements = rows.indices.filter { canReplace(rows[$0], cloud: cloud) }
+        return (replacements.isEmpty ? Array(rows.indices) : replacements)
+            .max { WorkoutSource.richness(rows[$0]) < WorkoutSource.richness(rows[$1]) }
+    }
+
     static func row(_ a: GarminActivity) -> WorkoutRow {
         WorkoutRow(startTs: a.startTs, endTs: a.endTs,
                    sport: sport(typeKey: a.typeKey), source: deviceId,
@@ -136,8 +144,7 @@ enum GarminCloudWriter {
             let candidates = others.indices.filter { matches(others[$0].row, fresh) }
             let replacements = candidates.filter { canReplace(others[$0].row, cloud: fresh) }
             // The richest match is the one shown, so it is the one filled.
-            let match = (replacements.isEmpty ? candidates : replacements)
-                .max { WorkoutSource.richness(others[$0].row) < WorkoutSource.richness(others[$1].row) }
+            let match = shown(candidates.map { others[$0].row }, cloud: fresh).map { candidates[$0] }
 
             var sampleTs = activity.startTs
             if let match {
@@ -153,19 +160,29 @@ enum GarminCloudWriter {
 
             if let mine {
                 let old = own[mine]
+                // A deleted row takes its route with it, so it is read first and moved to the survivor.
+                func oldRoute() async throws -> WorkoutRoute? {
+                    try await store.workoutRoute(startTs: old.startTs, sport: old.sport)
+                        .map(WorkoutRoute.init(stored:))
+                }
                 if !replacements.isEmpty {
                     // Another source now holds this session and was filled above, so the cloud row goes.
+                    let route = try await oldRoute()
                     try await store.deleteWorkouts(deviceId: deviceId, sport: old.sport,
                                                    from: old.startTs, to: old.startTs)
                     own.remove(at: mine)
+                    if let route { try await fillRoute(route, on: replacements.map { others[$0].row }, in: store) }
                     summary.mergedWorkouts += 1
                 } else if current != old {
+                    var route: WorkoutRoute?
                     if current.startTs != old.startTs || current.sport != old.sport {
+                        route = try await oldRoute()
                         try await store.deleteWorkouts(deviceId: deviceId, sport: old.sport,
                                                        from: old.startTs, to: old.startTs)
                     }
                     try await store.upsertWorkouts([current], deviceId: deviceId)
                     own[mine] = current
+                    if let route { try await fillRoute(route, on: [current], in: store) }
                     summary.updatedWorkouts += 1
                 }
             } else if match == nil {
@@ -186,6 +203,14 @@ enum GarminCloudWriter {
             }
         }
         if !samples.isEmpty { _ = try await store.insert(Streams(deviceMetric: samples), deviceId: deviceId) }
+    }
+
+    /// Gives each of `rows` the route, unless that workout already has one: a recorded route is never
+    /// replaced. The rows must already be stored.
+    static func fillRoute(_ route: WorkoutRoute, on rows: [WorkoutRow], in store: WhoopStore) async throws {
+        for row in rows where try await store.workoutRoute(startTs: row.startTs, sport: row.sport) == nil {
+            try await store.setWorkoutRoutes([route.stored(startTs: row.startTs, sport: row.sport)])
+        }
     }
 
     private static func persistVo2max(_ days: [GarminVo2maxDay], into store: WhoopStore,

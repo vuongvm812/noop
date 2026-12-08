@@ -65,6 +65,18 @@ final class UserDataStoreTests: XCTestCase {
         XCTAssertEqual(route?.pointsJSON, "[]")
     }
 
+    func testRoutesWithoutAccuracyTakeNoPlaceAmongMeasuredRoutes() async throws {
+        let store = try await WhoopStore.inMemory()
+        try await store.upsertWorkouts([workout(100, "Running"), workout(300, "Running")], deviceId: "my-whoop")
+        let measured = #"[{"accuracyM":3,"lat":1,"lon":2,"tMs":1}]"#
+        let downloaded = #"[{"accuracyM":-1,"lat":1,"lon":2,"tMs":1}]"#
+        // One matched and one unmatched route of each kind, the downloaded ones newer.
+        try await store.setWorkoutRoutes([(100, measured), (200, measured), (300, downloaded), (400, downloaded)]
+            .map { StoredRoute(startTs: $0.0, sport: "Running", polyline: "p", pointsJSON: $0.1) })
+        let routes = try await store.measuredRoutes(limit: 2)
+        XCTAssertEqual(routes.map(\.startTs), [200, 100])
+    }
+
     func testLegacyValuesMoveIntoTheTables() async throws {
         let store = try await WhoopStore.inMemory()
         try await store.upsertWorkouts([workout(100, "Running")], deviceId: "my-whoop")
