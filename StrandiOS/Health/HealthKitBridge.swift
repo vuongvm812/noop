@@ -16,6 +16,9 @@ import StrandImport
 /// back into Apple Health. Everything stays on-device and strictly opt-in.
 @MainActor
 final class HealthKitBridge: ObservableObject {
+    /// The strap log, for the one duration line an import and a write-back each end with.
+    var log: ((String) -> Void)?
+
 
     enum AuthState: Equatable {
         case unknown, unavailable, denied, authorized
@@ -215,6 +218,8 @@ final class HealthKitBridge: ObservableObject {
     /// Request read + write permission. HealthKit never reveals whether *read* was granted, so we
     /// treat a successful request as `.authorized` and let queries return empty if the user declined.
     func requestAuthorization() async {
+        // A fresh grant can follow data removed in the Health app, so everything is written again.
+        clearWritebackLedgers()
         guard HKHealthStore.isHealthDataAvailable() else { auth = .unavailable; return }
         // A free-signed build (no `com.apple.developer.healthkit` entitlement) can NEVER reach Health:
         // `requestAuthorization` either throws "Missing application-identifier"/"missing entitlement"
@@ -743,6 +748,7 @@ final class HealthKitBridge: ObservableObject {
                     UserDefaults.standard.set(true, forKey: Self.hourlyStepsBackfilledKey)
                 }
             }
+            log?("Health: import done in \(Int(Date().timeIntervalSince(passStart) * 1000)) ms (\(days) days)")
             try await writeBack(whoopStore: store)
             lastSync = Date()
             // Record the window alongside the time: an observer wake may only stand down for a sync that
@@ -834,6 +840,7 @@ final class HealthKitBridge: ObservableObject {
     /// Throws on save failure so the caller can decide whether to advance `lastSync`.
     private func writeBack(whoopStore: WhoopStore, days: Int = 14) async throws {
         guard auth == .authorized else { return }
+        let passStart = Date()
         let now = Date()
         guard let fromDate = Calendar.current.date(byAdding: .day, value: -days, to: now) else { return }
         let fromTs = Int(fromDate.timeIntervalSince1970)
@@ -872,11 +879,56 @@ final class HealthKitBridge: ObservableObject {
         // the HR path uses), then the normal writes re-add them under the new keys. Runs once,
         // gated by a UserDefaults flag, BEFORE the new-key writes so nothing is lost.
         await attempt { try await migrateStrandedHealthRecords(fromTs: fromTs, nowTs: nowTs) }
-        await attempt { try await writeVitals(whoopStore: whoopStore, days: days, sessions: sessions, holdingDays: openDays) }
-        await attempt { try await writeSleep(sessions: sessions) }
-        await attempt { try await writeHeartRate(fromTs: fromTs, nowTs: nowTs) }
-        await attempt { try await writeWorkouts(whoopStore: whoopStore, fromTs: fromTs, toTs: nowTs) }
+        var vitals = 0, nights = 0, hours = 0, workouts = 0
+        await attempt { vitals = try await writeVitals(whoopStore: whoopStore, days: days, sessions: sessions, holdingDays: openDays) }
+        await attempt { nights = try await writeSleep(sessions: sessions) }
+        await attempt { hours = try await writeHeartRate(fromTs: fromTs, nowTs: nowTs) }
+        await attempt { workouts = try await writeWorkouts(whoopStore: whoopStore, fromTs: fromTs, toTs: nowTs) }
+        log?("Health: write-back done in \(Int(Date().timeIntervalSince(passStart) * 1000)) ms "
+             + "(rewrote vitals=\(vitals) nights=\(nights) hrHours=\(hours) workouts=\(workouts)"
+             + "\(firstError == nil ? "" : ", with an error"))")
         if let firstError { throw firstError }
+    }
+
+    /// Where each write path remembers what it has already written (`HealthWritebackLedger`).
+    private enum LedgerName: String, CaseIterable { case vitals, sleep, heartRate, workouts }
+
+    private static func ledgerKey(_ name: LedgerName) -> String { "hkWritebackLedger.v1.\(name.rawValue)" }
+
+    private func ledger(_ name: LedgerName) -> HealthWritebackLedger {
+        HealthWritebackLedger(entries:
+            UserDefaults.standard.dictionary(forKey: Self.ledgerKey(name)) as? [String: String] ?? [:])
+    }
+
+    /// Counts clears, so a write that started before one does not persist what it read.
+    private var ledgerGeneration = 0
+
+    private func keep(_ ledger: HealthWritebackLedger, as name: LedgerName, since generation: Int) {
+        guard generation == ledgerGeneration else { return }
+        UserDefaults.standard.set(ledger.entries, forKey: Self.ledgerKey(name))
+    }
+
+    /// Empty entries on disk before their samples are deleted, so a process killed in between handles them again.
+    private func forgetOnDisk(_ keys: Set<String>, in name: LedgerName) {
+        var entries = ledger(name).entries
+        for key in keys { entries[key] = "" }
+        UserDefaults.standard.set(entries, forKey: Self.ledgerKey(name))
+    }
+
+    /// The next pass rewrites everything in its window.
+    private func clearWritebackLedgers() {
+        ledgerGeneration += 1
+        for name in LedgerName.allCases { UserDefaults.standard.removeObject(forKey: Self.ledgerKey(name)) }
+    }
+
+    /// Delete our samples matching `predicate`. Finding none is success, not failure.
+    private func deleteOurs(_ type: HKObjectType, _ predicate: NSPredicate) async -> Bool {
+        do {
+            _ = try await store.deleteObjects(of: type, predicate: predicate)
+            return true
+        } catch {
+            return (error as? HKError)?.code == .errorNoData
+        }
     }
 
     /// UserDefaults key for the #1503 stranded-records sweep completion set. Stores the set of
@@ -921,8 +973,10 @@ final class HealthKitBridge: ObservableObject {
             guard !swept.contains(typeId),
                   let type = HKQuantityType.quantityType(forIdentifier: id),
                   store.authorizationStatus(for: type) == .sharingAuthorized else { continue }
-            // `try?` returns nil on throw — a failure is NOT recorded as swept, so it retries next run.
-            if (try? await store.deleteObjects(of: type, predicate: pred)) != nil {
+            // Cleared before the delete, so a process killed after it still rewrites what it removed.
+            clearWritebackLedgers()
+            // A failed delete is NOT recorded as swept, so it retries next run; finding nothing counts as done.
+            if await deleteOurs(type, pred) {
                 succeededThisRun.insert(typeId)
             }
         }
@@ -930,14 +984,16 @@ final class HealthKitBridge: ObservableObject {
         if !swept.contains(Self.sleepSweepTypeId),
            let sleep = HKObjectType.categoryType(forIdentifier: .sleepAnalysis),
            store.authorizationStatus(for: sleep) == .sharingAuthorized {
-            if (try? await store.deleteObjects(of: sleep, predicate: pred)) != nil {
+            clearWritebackLedgers()
+            if await deleteOurs(sleep, pred) {
                 succeededThisRun.insert(Self.sleepSweepTypeId)
             }
         }
         // Workouts.
         if !swept.contains(Self.workoutSweepTypeId),
            store.authorizationStatus(for: .workoutType()) == .sharingAuthorized {
-            if (try? await store.deleteObjects(of: .workoutType(), predicate: pred)) != nil {
+            clearWritebackLedgers()
+            if await deleteOurs(.workoutType(), pred) {
                 succeededThisRun.insert(Self.workoutSweepTypeId)
             }
         }
@@ -952,10 +1008,10 @@ final class HealthKitBridge: ObservableObject {
     /// that day has a sleep session — a real timestamp inside the night the value describes, instead
     /// of a fabricated noon. Keys are unchanged, so re-stamped samples replace their noon ancestors.
     private func writeVitals(whoopStore: WhoopStore, days: Int, sessions: [CachedSleepSession],
-                             holdingDays: Set<String> = []) async throws {
+                             holdingDays: Set<String> = []) async throws -> Int {
         let cal = Calendar.current
         let to = HealthKitBridge.dayString(Date())
-        guard let fromDate = cal.date(byAdding: .day, value: -days, to: Date()) else { return }
+        guard let fromDate = cal.date(byAdding: .day, value: -days, to: Date()) else { return 0 }
         let from = HealthKitBridge.dayString(fromDate)
 
         // day (of wake) → wake instant. Ascending session order means the latest wake of a day wins,
@@ -1038,24 +1094,44 @@ final class HealthKitBridge: ObservableObject {
                 add(.respiratoryRate, HKUnit.count().unitDivided(by: .minute()), rr, row.day, at)
             }
         }
-        guard !candidates.isEmpty || !retracted.isEmpty else { return }
+        guard !candidates.isEmpty || !retracted.isEmpty else { return 0 }
 
-        // Delete any of OUR prior samples that carry the same metadata keys, then write the fresh
-        // batch. Scoped to HKSource.default() so we never touch a sample written by another app
-        // that happens to use the same external UUID. Delete failures are non-fatal (e.g., nothing
-        // to delete on first run) — only the save throws.
-        let bySource = HKQuery.predicateForObjects(from: HKSource.default())
-        var keysByType = Dictionary(grouping: candidates, by: { $0.type }).mapValues { $0.map { $0.key } }
-        for (type, keys) in retracted { keysByType[type, default: []] += keys }
-        for (type, allKeys) in keysByType {
-            let keys = Array(Set(allKeys))
-            let byKey = HKQuery.predicateForObjects(withMetadataKey: HKMetadataKeyExternalUUID,
-                                                    allowedValues: keys)
-            let pred = NSCompoundPredicate(andPredicateWithSubpredicates: [bySource, byKey])
-            _ = try? await self.store.deleteObjects(of: type, predicate: pred)
+        // One item per metric and day: its sample, or the retraction of one. Only an item that changed is
+        // deleted and saved again. Scoped to HKSource.default() so we never touch a sample written by another
+        // app that happens to use the same external UUID.
+        var typeByKey: [String: HKQuantityType] = [:]
+        var sampleByKey: [String: HKQuantitySample] = [:]
+        var items: [HealthWritebackLedger.Item] = []
+        for c in candidates {
+            typeByKey[c.key] = c.type
+            sampleByKey[c.key] = c.sample
+            items.append(.init(key: c.key, content: "\(c.sample.quantity)|\(c.sample.startDate.timeIntervalSince1970)"))
         }
-        guard !candidates.isEmpty else { return }
-        try await self.store.save(candidates.map { $0.sample })
+        for (type, keys) in retracted {
+            for key in keys where typeByKey[key] == nil {
+                typeByKey[key] = type
+                items.append(.init(key: key, content: "retracted"))
+            }
+        }
+        let generation = ledgerGeneration
+        var written = ledger(.vitals)
+        defer { keep(written, as: .vitals, since: generation) }
+        return try await written.reconcile(items, delete: { stale in
+            forgetOnDisk(stale, in: .vitals)
+            let bySource = HKQuery.predicateForObjects(from: HKSource.default())
+            var deleted = true
+            for (type, keys) in Dictionary(grouping: stale, by: { typeByKey[$0]! }) {
+                let byKey = HKQuery.predicateForObjects(withMetadataKey: HKMetadataKeyExternalUUID,
+                                                        allowedValues: keys)
+                let pred = NSCompoundPredicate(andPredicateWithSubpredicates: [bySource, byKey])
+                if await !deleteOurs(type, pred) { deleted = false }
+            }
+            return deleted
+        }, save: { changed in
+            let samples = changed.compactMap { sampleByKey[$0.key] }
+            if !samples.isEmpty { try await self.store.save(samples) }
+            return []
+        })
     }
 
     /// Write each BRIDGED NIGHT (#364) as one `.inBed` sample plus one category sample per stage
@@ -1074,9 +1150,9 @@ final class HealthKitBridge: ObservableObject {
     /// one; delete-then-write scoped to our own `HKSource`, like the vitals. The key carries NO
     /// device-id segment (#1503): the active strap id is not durable, and embedding it stranded
     /// every prior record as unreachable duplicates after a re-pair.
-    private func writeSleep(sessions: [CachedSleepSession]) async throws {
+    private func writeSleep(sessions: [CachedSleepSession]) async throws -> Int {
         guard let type = HKObjectType.categoryType(forIdentifier: .sleepAnalysis),
-              store.authorizationStatus(for: type) == .sharingAuthorized else { return }
+              store.authorizationStatus(for: type) == .sharingAuthorized else { return 0 }
         let blocks = sessions.map { SleepStageTotals.NightBlock(start: $0.effectiveStartTs, end: $0.endTs) }
         let groups = SleepStageTotals.bridgedNightGroups(blocks, offsetSec: TimeZone.current.secondsFromGMT())
             .map { g in
@@ -1086,12 +1162,16 @@ final class HealthKitBridge: ObservableObject {
                                  endTs: s.endTs, stagesJSON: s.stagesJSON)
                 }
             }
-        var samples: [HKCategorySample] = []
-        var keys: [String] = []
+        var items: [HealthWritebackLedger.Item] = []
+        var samplesByKey: [String: [HKCategorySample]] = [:]
+        var fragmentKeys: [String: [String]] = [:]
         for entry in HealthWriteback.mergedSleepPlan(groups: groups) {
             let key = HealthWriteback.appleHealthSleepKey(startTs: entry.keyStartTs)
             let meta = [HKMetadataKeyExternalUUID: key]
-            keys.append(contentsOf: entry.allKeyStartTs.map { HealthWriteback.appleHealthSleepKey(startTs: $0) })
+            fragmentKeys[key] = entry.allKeyStartTs.map { HealthWriteback.appleHealthSleepKey(startTs: $0) }
+            items.append(.init(key: key, content: "\(entry.spanStart)-\(entry.spanEnd)|\(entry.allKeyStartTs)|"
+                + entry.intervals.map { "\($0.start)-\($0.end):\($0.kind.rawValue)" }.joined(separator: ",")))
+            var samples: [HKCategorySample] = []
             samples.append(HKCategorySample(type: type, value: HKCategoryValueSleepAnalysis.inBed.rawValue,
                                             start: Date(timeIntervalSince1970: TimeInterval(entry.spanStart)),
                                             end: Date(timeIntervalSince1970: TimeInterval(entry.spanEnd)),
@@ -1111,14 +1191,25 @@ final class HealthKitBridge: ObservableObject {
                     end: Date(timeIntervalSince1970: TimeInterval(seg.end)),
                     metadata: meta))
             }
+            samplesByKey[key] = samples
         }
-        guard !samples.isEmpty else { return }
-        let pred = NSCompoundPredicate(andPredicateWithSubpredicates: [
-            HKQuery.predicateForObjects(from: HKSource.default()),
-            HKQuery.predicateForObjects(withMetadataKey: HKMetadataKeyExternalUUID, allowedValues: keys),
-        ])
-        _ = try? await store.deleteObjects(of: type, predicate: pred)
-        try await store.save(samples)
+        guard !items.isEmpty else { return 0 }
+        let generation = ledgerGeneration
+        var written = ledger(.sleep)
+        defer { keep(written, as: .sleep, since: generation) }
+        // A changed night clears every fragment's key, so one that became part of it leaves no copy behind.
+        return try await written.reconcile(items, delete: { stale in
+            forgetOnDisk(stale, in: .sleep)
+            let pred = NSCompoundPredicate(andPredicateWithSubpredicates: [
+                HKQuery.predicateForObjects(from: HKSource.default()),
+                HKQuery.predicateForObjects(withMetadataKey: HKMetadataKeyExternalUUID,
+                                            allowedValues: stale.flatMap { fragmentKeys[$0] ?? [$0] }),
+            ])
+            return await deleteOurs(type, pred)
+        }, save: { changed in
+            try await store.save(changed.flatMap { samplesByKey[$0.key] ?? [] })
+            return []
+        })
     }
 
     /// UserDefaults key for the HR write cursor (the newest bucket ts we've written). Per-strap so a
@@ -1130,55 +1221,80 @@ final class HealthKitBridge: ObservableObject {
     /// ~1 Hz is deliberately downsampled: a fully-worn day is ~86k samples, which bloats the Health
     /// store; 1/min matches Apple Watch's background cadence.
     ///
-    /// Dedup: forward-only cursor plus a 48 h rewrite window. Each run deletes OUR OWN prior HR
-    /// samples in `[windowStart, now]` (source-scoped, date-range predicate — far cheaper than per-
-    /// sample external-UUID keys at this volume) and rewrites the window, so a strap offload that
-    /// backfills a recent night reconciles. Offloads older than 48 h behind the cursor are missed
-    /// until the cursor is cleared — accepted trade-off for not re-walking 14 days every sync.
-    private func writeHeartRate(fromTs: Int, nowTs: Int) async throws {
+    /// Dedup: forward-only cursor plus a 48 h look-back, reconciled a clock hour at a time. A run reads the
+    /// look-back, and deletes (our own source, date range) and rewrites only the hours whose samples differ
+    /// from what it last wrote, so a strap offload that backfills a recent night reconciles. The 48 h overlap
+    /// is what late offloads need; the hour in progress is rewritten while its minutes still change. Offloads
+    /// older than 48 h behind the cursor are missed until the cursor is cleared — accepted trade-off for not
+    /// re-walking 14 days every sync.
+    private func writeHeartRate(fromTs: Int, nowTs: Int) async throws -> Int {
         guard let type = HKQuantityType.quantityType(forIdentifier: .heartRate),
-              store.authorizationStatus(for: type) == .sharingAuthorized else { return }
+              store.authorizationStatus(for: type) == .sharingAuthorized else { return 0 }
         let cursor = UserDefaults.standard.integer(forKey: hrWriteCursorKey)
-        let windowStart = cursor > 0 ? max(fromTs, cursor - 48 * 3600) : fromTs
+        let hourSeconds = HealthWritebackLedger.heartRateHourSeconds
+        // On an hour boundary, so the oldest hour compares against the same samples it was written from.
+        let windowStart = (cursor > 0 ? max(fromTs, cursor - 48 * 3600) : fromTs) / hourSeconds * hourSeconds
         // Use the same active/registered/canonical union as the charts (#2644). Re-pairing
         // banks HR under a registry id, so reading only `noopDeviceId` silently misses it.
         let buckets = await repo.hrBuckets(from: windowStart, to: nowTs, bucketSeconds: 60)
-        guard !buckets.isEmpty else { return }
+        guard !buckets.isEmpty else { return 0 }
+        let hours = await Task.detached(priority: .utility) {
+            HealthWritebackLedger.heartRateHours(buckets: buckets.map { (ts: $0.ts, bpm: $0.bpm) },
+                                                 bucketSeconds: 60, now: nowTs)
+        }.value
+        let samplesByKey = Dictionary(uniqueKeysWithValues: hours.map { ($0.item.key, $0.samples) })
 
-        let pred = NSCompoundPredicate(andPredicateWithSubpredicates: [
-            HKQuery.predicateForObjects(from: HKSource.default()),
-            HKQuery.predicateForSamples(withStart: Date(timeIntervalSince1970: TimeInterval(windowStart)),
-                                        end: Date(timeIntervalSince1970: TimeInterval(nowTs) + 60),
-                                        options: []),
-        ])
-        _ = try? await store.deleteObjects(of: type, predicate: pred)
+        func ourSamples(_ ranges: [(start: Double, end: Double)], options: HKQueryOptions) -> NSPredicate {
+            NSCompoundPredicate(andPredicateWithSubpredicates: [
+                HKQuery.predicateForObjects(from: HKSource.default()),
+                NSCompoundPredicate(orPredicateWithSubpredicates: ranges.map {
+                    HKQuery.predicateForSamples(withStart: Date(timeIntervalSince1970: $0.start),
+                                                end: Date(timeIntervalSince1970: $0.end), options: options)
+                }),
+            ])
+        }
 
-        let unit = HKUnit.count().unitDivided(by: .minute())
-        var samples: [HKQuantitySample] = []
-        samples.reserveCapacity(buckets.count)
-        for b in buckets {
-            let start = Date(timeIntervalSince1970: TimeInterval(b.ts))
-            // Span the bucket, clamped so a bucket at the window edge can't end in the future
-            // (HealthKit rejects future-dated samples).
-            let end = Date(timeIntervalSince1970: TimeInterval(min(b.ts + 60, nowTs)))
-            samples.append(HKQuantitySample(type: type,
-                                            quantity: .init(unit: unit, doubleValue: b.bpm),
-                                            start: start, end: max(start, end)))
+        let generation = ledgerGeneration
+        var written = ledger(.heartRate)
+        written.forgetHeartRateHours(before: windowStart)
+        // With nothing on record the window may hold samples from before the ledger: clear all of it once.
+        var windowCleared: Bool?
+        if written.entries.values.allSatisfy(\.isEmpty) {
+            windowCleared = await deleteOurs(type, ourSamples(
+                [(Double(windowStart), Double(nowTs) + 60)], options: []))
         }
-        // First run backfills ~20k samples (14 d × 1440/day); chunk the saves so no single HealthKit
-        // transaction is oversized. Cursor only advances past what actually saved.
-        var lastSaved = cursor
-        var pending = samples[...]
-        var pendingTs = buckets.map(\.ts)[...]
-        while !pending.isEmpty {
-            let chunk = Array(pending.prefix(5000))
-            let chunkTs = Array(pendingTs.prefix(5000))
-            pending = pending.dropFirst(chunk.count)
-            pendingTs = pendingTs.dropFirst(chunk.count)
-            try await store.save(chunk)
-            lastSaved = max(lastSaved, chunkTs.last ?? lastSaved)
-            UserDefaults.standard.set(lastSaved, forKey: hrWriteCursorKey)
-        }
+        defer { keep(written, as: .heartRate, since: generation) }
+        return try await written.reconcile(hours.map(\.item), removesGone: true, delete: { stale in
+            if let windowCleared { return windowCleared }
+            forgetOnDisk(stale, in: .heartRate)
+            // Stop short of the next hour, so its first sample is never taken with this one.
+            let ranges = stale.compactMap(Int.init).map {
+                (start: Double(max($0, windowStart)), end: Double($0 + hourSeconds) - 0.5)
+            }
+            return await deleteOurs(type, ourSamples(ranges, options: .strictStartDate))
+        }, save: { changed in
+            let starts = changed.flatMap { samplesByKey[$0.key] ?? [] }
+            let samples = await Task.detached(priority: .utility) {
+                let unit = HKUnit.count().unitDivided(by: .minute())
+                return starts.map {
+                    HKQuantitySample(type: type, quantity: .init(unit: unit, doubleValue: $0.bpm),
+                                     start: Date(timeIntervalSince1970: TimeInterval($0.start)),
+                                     end: Date(timeIntervalSince1970: TimeInterval($0.end)))
+                }
+            }.value
+            // First run backfills ~20k samples (14 d × 1440/day); chunk the saves so no single HealthKit
+            // transaction is oversized. Cursor only advances past what actually saved.
+            var lastSaved = cursor
+            var offset = 0
+            while offset < samples.count {
+                let end = min(offset + 5000, samples.count)
+                try await store.save(Array(samples[offset..<end]))
+                lastSaved = max(lastSaved, starts[end - 1].start)
+                UserDefaults.standard.set(lastSaved, forKey: hrWriteCursorKey)
+                offset = end
+            }
+            return []
+        })
     }
 
     /// Write strap-detected and manual workouts into Health via `HKWorkoutBuilder`, with an
@@ -1258,8 +1374,8 @@ final class HealthKitBridge: ObservableObject {
         _ = try? await store.delete(orphans)
     }
 
-    private func writeWorkouts(whoopStore: WhoopStore, fromTs: Int, toTs: Int) async throws {
-        guard store.authorizationStatus(for: .workoutType()) == .sharingAuthorized else { return }
+    private func writeWorkouts(whoopStore: WhoopStore, fromTs: Int, toTs: Int) async throws -> Int {
+        guard store.authorizationStatus(for: .workoutType()) == .sharingAuthorized else { return 0 }
         // Read result kept OPTIONAL rather than collapsed with `?? []`, because the reconciliation below
         // has to tell "the store holds no workouts here" apart from "the read failed". Collapsed, a
         // transient read error would look like an empty window and delete every workout we had written
@@ -1295,73 +1411,139 @@ final class HealthKitBridge: ObservableObject {
             await deleteOrphanedWorkouts(fromTs: fromTs, toTs: toTs, keeping: Set(rows.map(key)))
         }
 
-        guard !rows.isEmpty else { return }
-        let pred = NSCompoundPredicate(andPredicateWithSubpredicates: [
-            HKQuery.predicateForObjects(from: HKSource.default()),
-            HKQuery.predicateForObjects(withMetadataKey: HKMetadataKeyExternalUUID,
-                                        allowedValues: rows.map(key)),
-        ])
-        _ = try? await store.deleteObjects(of: .workoutType(), predicate: pred)
-
-        for row in rows {
-            let start = Date(timeIntervalSince1970: TimeInterval(row.startTs))
-            let end = Date(timeIntervalSince1970: TimeInterval(row.endTs))
-            guard end > start else { continue }
-            let config = HKWorkoutConfiguration()
-            config.activityType = Self.activityType(forSport: row.sport)
-            let builder = HKWorkoutBuilder(healthStore: store, configuration: config, device: .local())
-            do {
-                try await builder.beginCollection(at: start)
-                try await builder.addMetadata([HKMetadataKeyExternalUUID: key(row)])
-                var extras: [HKSample] = []
-                if let kcal = row.energyKcal, kcal > 0,
-                   let t = HKQuantityType.quantityType(forIdentifier: .activeEnergyBurned),
-                   store.authorizationStatus(for: t) == .sharingAuthorized {
-                    extras.append(HKQuantitySample(type: t, quantity: .init(unit: .kilocalorie(), doubleValue: kcal),
-                                                   start: start, end: end))
-                }
-                if let meters = row.distanceM, meters > 0,
-                   let id = Self.distanceTypeId(forSport: row.sport),
-                   let t = HKQuantityType.quantityType(forIdentifier: id),
-                   store.authorizationStatus(for: t) == .sharingAuthorized {
-                    extras.append(HKQuantitySample(type: t, quantity: .init(unit: .meter(), doubleValue: meters),
-                                                   start: start, end: end))
-                }
-                if !extras.isEmpty { try await builder.addSamples(extras) }
-                try await builder.endCollection(at: end)
-                let workout = try await builder.finishWorkout()
-
-                // #2340: workout route write-back. Load the encoded polyline and its original point
-                // measurements from the Apple-only side-store and attach them to the finished workout.
-                // We only do this if the workout type supports a distance (GPS) route.
-                if let workout,
-                   Self.distanceTypeId(forSport: row.sport) != nil,
-                   store.authorizationStatus(for: HKSeriesType.workoutRoute()) == .sharingAuthorized,
-                   let route = RouteStore.loadWithPoints(startTs: row.startTs, sport: row.sport),
-                   !route.polyline.isEmpty,
-                   route.hasExportableMeasurements,
-                   let points = route.points {
-                    let routeBuilder = HKWorkoutRouteBuilder(healthStore: store, device: .local())
-                    do {
-                        let locs = points.map { point in
-                            CLLocation(coordinate: CLLocationCoordinate2D(latitude: point.lat, longitude: point.lon),
-                                       altitude: 0, horizontalAccuracy: point.accuracyM, verticalAccuracy: -1,
-                                       timestamp: Date(timeIntervalSince1970: Double(point.tMs) / 1000))
-                        }
-                        try await routeBuilder.insertRouteData(locs)
-                        try await routeBuilder.finishRoute(with: workout, metadata: nil)
-                    } catch {
-                        // Route is optional enrichment. Discard its uncommitted series and retain the workout.
-                        routeBuilder.discard()
-                        // HealthKit route attachment failures are intentionally silent: writeBack's
-                        // lastError describes workout/sync failures, while this enrichment can safely be retried.
-                    }
-                }
-            } catch {
-                builder.discardWorkout()
-                throw error
-            }
+        // One item per external key, which rows that share a start time share. Only a changed one is rebuilt.
+        // A row with no duration stays in, so its old copy is still deleted; `saveWorkout` does not save it.
+        let rowsByKey = Dictionary(grouping: rows, by: key)
+        // Permissions are read here; the routes are loaded and rendered off the main actor.
+        let plan = rowsByKey.map { k, rows in
+            (key: k, parts: rows.sorted { $0.sport < $1.sport }.map(workoutContentPart))
         }
+        let items = await Task.detached(priority: .utility) {
+            plan.map { entry in
+                HealthWritebackLedger.Item(key: entry.key,
+                                           content: entry.parts.map(Self.workoutContent).joined(separator: ";"))
+            }
+        }.value
+        let generation = ledgerGeneration
+        var written = ledger(.workouts)
+        defer { keep(written, as: .workouts, since: generation) }
+        return try await written.reconcile(items, delete: { stale in
+            forgetOnDisk(stale, in: .workouts)
+            let pred = NSCompoundPredicate(andPredicateWithSubpredicates: [
+                HKQuery.predicateForObjects(from: HKSource.default()),
+                HKQuery.predicateForObjects(withMetadataKey: HKMetadataKeyExternalUUID,
+                                            allowedValues: Array(stale)),
+            ])
+            return await deleteOurs(.workoutType(), pred)
+        }, save: { changed in
+            var retry: Set<String> = []
+            for item in changed {
+                for row in rowsByKey[item.key] ?? [] {
+                    if try await !saveWorkout(row, key: item.key) { retry.insert(item.key) }
+                }
+            }
+            return retry
+        })
+    }
+
+    /// One row's content short of its route, plus what loading that takes. Plain values, so it can leave the
+    /// main actor.
+    private struct WorkoutContentPart: Sendable {
+        let fields: String
+        let startTs: Int
+        let sport: String
+        let wantsRoute: Bool
+    }
+
+    /// Everything `saveWorkout` puts into Health for a row, permissions included, so a newly granted one
+    /// rewrites the workouts it enriches.
+    private func workoutContentPart(_ row: WorkoutRow) -> WorkoutContentPart {
+        func granted(_ type: HKObjectType?) -> Bool {
+            type.map { store.authorizationStatus(for: $0) == .sharingAuthorized } ?? false
+        }
+        let distanceType = Self.distanceTypeId(forSport: row.sport)
+        let fields = "\(row.startTs)-\(row.endTs)|\(row.sport)|\(row.energyKcal ?? 0)|\(row.distanceM ?? 0)"
+            + "|\(granted(HKQuantityType.quantityType(forIdentifier: .activeEnergyBurned)))"
+            + "|\(granted(distanceType.flatMap { HKQuantityType.quantityType(forIdentifier: $0) }))"
+        return WorkoutContentPart(fields: fields, startTs: row.startTs, sport: row.sport,
+                                  wantsRoute: distanceType != nil && granted(HKSeriesType.workoutRoute()))
+    }
+
+    private nonisolated static func workoutContent(_ part: WorkoutContentPart) -> String {
+        var route = ""
+        if part.wantsRoute,
+           let loaded = RouteStore.loadWithPoints(startTs: part.startTs, sport: part.sport),
+           !loaded.polyline.isEmpty, loaded.hasExportableMeasurements, let points = loaded.points {
+            route = points.map { "\($0.tMs),\($0.lat),\($0.lon),\($0.accuracyM)" }.joined(separator: " ")
+        }
+        return "\(part.fields)|\(route)"
+    }
+
+    /// Build and save one workout. False when it did not finish or saved without its route, which a later run
+    /// retries.
+    private func saveWorkout(_ row: WorkoutRow, key: String) async throws -> Bool {
+        var complete = true
+        let start = Date(timeIntervalSince1970: TimeInterval(row.startTs))
+        let end = Date(timeIntervalSince1970: TimeInterval(row.endTs))
+        guard end > start else { return true }
+        let config = HKWorkoutConfiguration()
+        config.activityType = Self.activityType(forSport: row.sport)
+        let builder = HKWorkoutBuilder(healthStore: store, configuration: config, device: .local())
+        do {
+            try await builder.beginCollection(at: start)
+            try await builder.addMetadata([HKMetadataKeyExternalUUID: key])
+            var extras: [HKSample] = []
+            if let kcal = row.energyKcal, kcal > 0,
+               let t = HKQuantityType.quantityType(forIdentifier: .activeEnergyBurned),
+               store.authorizationStatus(for: t) == .sharingAuthorized {
+                extras.append(HKQuantitySample(type: t, quantity: .init(unit: .kilocalorie(), doubleValue: kcal),
+                                               start: start, end: end))
+            }
+            if let meters = row.distanceM, meters > 0,
+               let id = Self.distanceTypeId(forSport: row.sport),
+               let t = HKQuantityType.quantityType(forIdentifier: id),
+               store.authorizationStatus(for: t) == .sharingAuthorized {
+                extras.append(HKQuantitySample(type: t, quantity: .init(unit: .meter(), doubleValue: meters),
+                                               start: start, end: end))
+            }
+            if !extras.isEmpty { try await builder.addSamples(extras) }
+            try await builder.endCollection(at: end)
+            let workout = try await builder.finishWorkout()
+            // Nil without an error (device locked): the route has nothing to attach to yet.
+            if workout == nil { complete = false }
+
+            // #2340: workout route write-back. Load the encoded polyline and its original point
+            // measurements from the Apple-only side-store and attach them to the finished workout.
+            // We only do this if the workout type supports a distance (GPS) route.
+            if let workout,
+               Self.distanceTypeId(forSport: row.sport) != nil,
+               store.authorizationStatus(for: HKSeriesType.workoutRoute()) == .sharingAuthorized,
+               let route = RouteStore.loadWithPoints(startTs: row.startTs, sport: row.sport),
+               !route.polyline.isEmpty,
+               route.hasExportableMeasurements,
+               let points = route.points {
+                let routeBuilder = HKWorkoutRouteBuilder(healthStore: store, device: .local())
+                do {
+                    let locs = points.map { point in
+                        CLLocation(coordinate: CLLocationCoordinate2D(latitude: point.lat, longitude: point.lon),
+                                   altitude: 0, horizontalAccuracy: point.accuracyM, verticalAccuracy: -1,
+                                   timestamp: Date(timeIntervalSince1970: Double(point.tMs) / 1000))
+                    }
+                    try await routeBuilder.insertRouteData(locs)
+                    try await routeBuilder.finishRoute(with: workout, metadata: nil)
+                } catch {
+                    // Route is optional enrichment. Discard its uncommitted series and retain the workout.
+                    routeBuilder.discard()
+                    complete = false
+                    // HealthKit route attachment failures are intentionally silent: writeBack's
+                    // lastError describes workout/sync failures, while this enrichment can safely be retried.
+                }
+            }
+        } catch {
+            builder.discardWorkout()
+            throw error
+        }
+        return complete
     }
 
     /// Reverse of `sportName`: NOOP's sport label → the `HKWorkoutActivityType` written to Health.

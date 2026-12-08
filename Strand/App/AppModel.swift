@@ -1331,7 +1331,7 @@ final class AppModel: ObservableObject {
     func refreshAfterAppleHealthSync(authorized: Bool, now: Date = Date()) async {
         await wireSourceCoordinator()
         guard let registry = deviceRegistry, let store = await repo.storeHandle() else {
-            await repo.refresh()
+            await refreshAfterImport()
             return
         }
 
@@ -1349,7 +1349,7 @@ final class AppModel: ObservableObject {
         await AppleWatchDevice.registerIfAuthorized(
             registry: registry, store: store, authorized: authorized, now: now)
         guard registry.devices.contains(where: { $0.id == AppleWatchDevice.deviceId }) else {
-            await repo.refresh()
+            await refreshAfterImport()
             return
         }
 
@@ -1360,10 +1360,15 @@ final class AppModel: ObservableObject {
         } else if registry.activeDeviceId == AppleWatchDevice.deviceId {
             // Covers relaunches: the row was already active, but the read spine may still be initializing.
             await adoptActiveDevice(AppleWatchDevice.deviceId)
-            await repo.refresh()
+            await refreshAfterImport()
         } else {
-            await repo.refresh()
+            await refreshAfterImport()
         }
+    }
+
+    /// The reload after an import, left to a manual sync's recompute when one is about to run.
+    private func refreshAfterImport() async {
+        if !manualRecomputeCoversRefresh { await repo.refresh() }
     }
     #endif
 
@@ -1619,6 +1624,10 @@ final class AppModel: ObservableObject {
         manualSyncPhase == .awaitingJobs && !RescoreBackgroundScheduler.isBackgrounded
     }
     private var manualSyncImportsRunning = 0
+    /// The round in flight's timings, and when it began. A job that outlives its round no longer writes here.
+    private var manualSyncTimings = ManualSync.Timings()
+    private var manualSyncRound = 0
+    private var manualSyncRoundStart = DispatchTime.now()
     /// The 30-minute analysis backstop counts from here; a manual recompute moves it.
     private var backstopAnchor = Date()
 
@@ -1687,6 +1696,9 @@ final class AppModel: ObservableObject {
                                    canPullGarminCloud: garminCloudSync.isSignedIn)
         manualSyncPhase = .awaitingJobs
         manualSyncDeviceTaken = false
+        manualSyncRound += 1
+        manualSyncRoundStart = DispatchTime.now()
+        manualSyncTimings = ManualSync.Timings()
         var started: [ManualSync.Job] = []
         var alreadyRunning: [ManualSync.Job] = []
         for job in jobs {
@@ -1696,6 +1708,7 @@ final class AppModel: ObservableObject {
             case .alreadyRunning: alreadyRunning.append(job)
             case .notStarted: break
             }
+            if outcome != .notStarted { setSpan(.running, for: job) }
             if case .device = job, outcome != .notStarted { manualSyncDeviceTaken = true }
         }
         let waitingForStrap = jobs.contains(.device(.whoop)) && !live.backfilling && ble.hasPendingManualSync
@@ -1763,9 +1776,11 @@ final class AppModel: ObservableObject {
             #if os(iOS)
             guard let run = appleHealthImport else { return .notStarted }
             manualSyncImportsRunning += 1
+            let round = manualSyncRound, began = DispatchTime.now()
             Task { @MainActor [weak self] in
                 await run()
                 self?.manualSyncImportsRunning -= 1
+                self?.finishSpan(of: job, round: round, began: began)
             }
             return .kicked
             #else
@@ -1774,10 +1789,12 @@ final class AppModel: ObservableObject {
         case .garminCloud:
             let running = garminCloudSync.isBusy
             manualSyncImportsRunning += 1
+            let round = manualSyncRound, began = DispatchTime.now()
             Task { @MainActor [weak self] in
                 let summary = await self?.garminCloudSync.syncIfSignedIn()
                 guard let self else { return }
                 self.manualSyncImportsRunning -= 1
+                self.finishSpan(of: job, round: round, began: began)
                 // A pull that outlasted the wait stored rows the manual recompute did not see.
                 if summary?.storedAnything == true, self.manualSyncPhase != .awaitingJobs { await self.rescoreGarminCloud() }
             }
@@ -1785,27 +1802,58 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private var manualSyncBusy: Bool {
-        manualSyncImportsRunning > 0
-            || live.backfilling
+    private func setSpan(_ span: ManualSync.Span, for job: ManualSync.Job) {
+        switch job {
+        case .device: manualSyncTimings.offload = span
+        case .inactiveGarminWatch: manualSyncTimings.garminWatch = span
+        case .appleHealthImport: manualSyncTimings.healthImport = span
+        case .garminCloud: manualSyncTimings.garminCloud = span
+        }
+    }
+
+    private func finishSpan(of job: ManualSync.Job, round: Int, began: DispatchTime) {
+        guard round == manualSyncRound else { return }
+        setSpan(.since(began), for: job)
+    }
+
+    /// The active device's own sync is under way.
+    private var manualSyncDeviceBusy: Bool {
+        live.backfilling
             || (todayRefreshSource == .whoop && ble.hasPendingManualSync)   // only a WHOOP consumes it
             || garminSource?.hasSyncWork == true
-            || sourceCoordinator?.isSyncingInactiveGarmin == true
             || ouraLinkPhase == .connecting || ouraLinkPhase == .authenticating
             || sourceCoordinator?.ouraSource?.hasSyncWork == true
+    }
+
+    private var manualSyncBusy: Bool {
+        manualSyncImportsRunning > 0
+            || manualSyncDeviceBusy
+            || sourceCoordinator?.isSyncingInactiveGarmin == true
     }
 
     private func awaitManualSyncJobs() async {
         var waiter = ManualSync.Waiter()
         let start = Date()
+        // A device sync reports no end of its own: it took until it was last seen busy.
+        var deviceEnd: ManualSync.Span = .took(milliseconds: 0)
+        var watchEnd: ManualSync.Span = .took(milliseconds: 0)
         while true {
             let elapsed = Date().timeIntervalSince(start)
             if let due = waiter.observe(busy: manualSyncBusy, elapsed: elapsed) {
                 if due == .timedOut {
                     live.append(log: "Sync: manual — something still reported itself running after \(Int(elapsed)) s; recomputing anyway")
                 }
+                if manualSyncTimings.offload != .notRun {
+                    manualSyncTimings.offload = manualSyncDeviceBusy ? .running : deviceEnd
+                }
+                if manualSyncTimings.garminWatch != .notRun {
+                    manualSyncTimings.garminWatch = sourceCoordinator?.isSyncingInactiveGarmin == true ? .running : watchEnd
+                }
+                manualSyncTimings.wait = .since(manualSyncRoundStart)
                 return
             }
+            if manualSyncDeviceBusy { deviceEnd = .since(manualSyncRoundStart) }
+            if sourceCoordinator?.isSyncingInactiveGarmin == true { watchEnd = .since(manualSyncRoundStart) }
             try? await Task.sleep(nanoseconds: UInt64(ManualSync.pollSeconds * 1_000_000_000))
         }
     }
@@ -1815,7 +1863,9 @@ final class AppModel: ObservableObject {
     /// foreground never deferred; a Sync that ends in the background keeps the #1538 deferral. The screens
     /// reload once, at `publishManualRecompute`.
     private func runManualRecompute() async {
-        let start = DispatchTime.now().uptimeNanoseconds
+        let start = DispatchTime.now()
+        var timings = manualSyncTimings
+        let roundStart = manualSyncRoundStart
         // `analyzeRecent` only queues behind a running pass, so wait for it, or this round would report
         // itself done before its own scores exist.
         var waited = 0
@@ -1833,21 +1883,36 @@ final class AppModel: ObservableObject {
         }
         // The pass covers Fitness Age; without one, refresh it from the stored history alone.
         if !scored { _ = await intelligence.recomputeFitnessAgeOnly() }
+        timings.recompute = .since(start)
+        let raceStart = DispatchTime.now()
         _ = await repo.racePredictions(persistHistory: true)
+        timings.race = .since(raceStart)
         StressDayCurve.invalidate()
         backstopAnchor = Date()
+        let publishStart = DispatchTime.now()
         await repo.publishManualRecompute()
         await refreshV5Signals()
-        let ms = (DispatchTime.now().uptimeNanoseconds &- start) / 1_000_000
+        timings.publish = .since(publishStart)
+        let ms = (DispatchTime.now().uptimeNanoseconds &- start.uptimeNanoseconds) / 1_000_000
         live.append(log: scored
                     ? "Sync: manual recompute done in \(ms) ms"
                     : "Sync: manual — re-score deferred or queued; other readouts refreshed in \(ms) ms")
         #if os(iOS)
-        Task { @MainActor [weak self] in
+        Task { @MainActor [weak self, timings] in
             guard let self else { return }
             await WidgetSnapshot.publish(from: self)
-            await self.healthWriteBack?()
+            var timings = timings
+            if let writeBack = self.healthWriteBack {
+                let began = DispatchTime.now()
+                await writeBack()
+                timings.writeBack = .since(began)
+            }
+            timings.total = .since(roundStart)
+            self.live.append(log: ManualSync.timingLine(timings))
         }
+        #else
+        timings.total = .since(roundStart)
+        live.append(log: ManualSync.timingLine(timings))
         #endif
     }
 
@@ -2643,7 +2708,7 @@ final class AppModel: ObservableObject {
     /// night is z-scored against the personal baseline, then `CyclePhaseEngine.classify` reads the run.
     /// Gated behind the opt-in flag; clears the published result the moment it's turned off.
     private func computeCyclePhase() async {
-        guard cycleAwarenessEnabled else { cyclePhase = nil; cycleCurve = []; cycleCurveDays = []; return }
+        guard cycleAwarenessEnabled else { publishCycle(nil, curve: [], days: []); return }
         let days = repo.days
         guard let tempCfg = Baselines.metricCfg["skin_temp"],
               let rhrCfg = Baselines.metricCfg["resting_hr"],
@@ -2674,14 +2739,24 @@ final class AppModel: ObservableObject {
         // The pure engine cross-validates them against the temperature shift rather than trusting a
         // mistimed log blindly.
         let loggedPeriodStarts = await repo.periodStarts()
-        cyclePhase = CyclePhaseEngine.classify(nights,
-                                               baselineUsable: skinState.usable,
-                                               loggedPeriodStarts: loggedPeriodStarts)
+        let phase = CyclePhaseEngine.classify(nights,
+                                              baselineUsable: skinState.usable,
+                                              loggedPeriodStarts: loggedPeriodStarts)
         // #92: the opt-in neutral "new cycle reading" notification (its gate skips learning / unknown).
-        AutomationResultNotifier.onCycleReading(phase: cyclePhase?.phase.rawValue,
+        AutomationResultNotifier.onCycleReading(phase: phase.phase.rawValue,
                                                 enabled: behavior.cycleReadingNotify)
-        cycleCurve = curve
-        cycleCurveDays = curveDays
+        publishCycle(phase, curve: curve, days: curveDays)
+    }
+
+    /// An equal value still publishes and Today observes this model, so only what moved is assigned.
+    private func publishCycle(_ phase: CyclePhaseEngine.Result?, curve: [Double], days: [String]) {
+        if cyclePhase != phase { cyclePhase = phase }
+        if cycleCurve != curve { cycleCurve = curve }
+        if cycleCurveDays != days { cycleCurveDays = days }
+    }
+
+    private func publishCircadian(_ estimate: CircadianEngine.PhaseEstimate?) {
+        if circadianPhase != estimate { circadianPhase = estimate }
     }
 
     /// Body-clock phase estimate. Builds a coarse per-hour activity profile from the last ~14 days of
@@ -2691,7 +2766,7 @@ final class AppModel: ObservableObject {
         let now = Int(Date().timeIntervalSince1970)
         let from = now - 14 * 86_400
         let buckets = await repo.hrBuckets(from: from, to: now, bucketSeconds: 3_600)
-        guard buckets.count >= 24 else { circadianPhase = nil; return }
+        guard buckets.count >= 24 else { publishCircadian(nil); return }
         let tz = TimeZone.current.secondsFromGMT()
         // Pool HR by LOCAL hour-of-day → mean bpm per hour as the activity proxy (higher HR ≈ more active).
         var sums = [Double](repeating: 0, count: 24)
@@ -2706,11 +2781,11 @@ final class AppModel: ObservableObject {
         let bins: [CircadianEngine.ActivityBin] = (0..<24).compactMap { h in
             counts[h] > 0 ? CircadianEngine.ActivityBin(hour: Double(h), activity: sums[h] / Double(counts[h])) : nil
         }
-        guard bins.count >= 6 else { circadianPhase = nil; return }
+        guard bins.count >= 6 else { publishCircadian(nil); return }
         // Habitual wake from the most recent night's banked wake, falling back to a 07:00 default.
         let wakeHour = habitualWakeHour() ?? 7.0
-        circadianPhase = CircadianEngine.estimatePhase(
-            bins: bins, daysObserved: daySet.count, habitualWakeHour: wakeHour)
+        publishCircadian(CircadianEngine.estimatePhase(
+            bins: bins, daysObserved: daySet.count, habitualWakeHour: wakeHour))
     }
 
     /// A coarse habitual wake hour (local) from the most recent banked sleep session's end time, for the

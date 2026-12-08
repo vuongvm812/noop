@@ -111,4 +111,16 @@ final class ManualSyncTests: XCTestCase {
         XCTAssertTrue(ManualSync.spinnerReleaseDue(requestTaken: false, roundFinished: true, elapsed: 0))
         XCTAssertLessThan(ManualSync.maxSpinSeconds, ManualSync.timeoutSeconds)
     }
+
+    func testTheTimingLineNamesEveryStep() {
+        var t = ManualSync.Timings()
+        t.offload = .took(milliseconds: 4_210)
+        t.healthImport = .running
+        t.wait = .took(milliseconds: 4_300)
+        t.recompute = .took(milliseconds: 900)
+        t.total = .took(milliseconds: 5_400)
+        XCTAssertEqual(ManualSync.timingLine(t),
+                       "Sync: manual timing offload=4210ms healthImport=running garminCloud=- garminWatch=- "
+                       + "wait=4300ms recompute=900ms race=- publish=- writeBack=- total=5400ms")
+    }
 }

@@ -168,6 +168,14 @@ final class ProfileStore: ObservableObject {
     /// Remove the profile photo (reverts the header / Settings to the default icon).
     func clearAvatar() { avatarImageData = nil }
 
+    /// Mirror a scoring pass's step calibration, publishing only the values that moved.
+    func setStepsCalibration(coefficient: Double, sampleDays: Int, confidence: Double, manual: Bool) {
+        if stepsCalibrationCoefficient != coefficient { stepsCalibrationCoefficient = coefficient }
+        if stepsCalibrationSampleDays != sampleDays { stepsCalibrationSampleDays = sampleDays }
+        if stepsCalibrationConfidence != confidence { stepsCalibrationConfidence = confidence }
+        if stepsCalibrationManual != manual { stepsCalibrationManual = manual }
+    }
+
     /// The manual override to feed into `StepsEstimateEngine.calibrate(_:manualOverride:)`:
     /// nil when 0 (auto-fit), the positive value otherwise.
     var stepsManualOverride: Double? { stepsManualCoefficient > 0 ? stepsManualCoefficient : nil }

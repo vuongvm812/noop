@@ -1,5 +1,6 @@
 import XCTest
 import StrandAnalytics
+import WhoopProtocol
 import WhoopStore
 @testable import Strand
 
@@ -27,6 +28,44 @@ final class DayCycleRecoveryTests: XCTestCase {
         XCTAssertEqual(updated.exerciseCount, 2)
         XCTAssertEqual(updated.skinTempC, 34.2)
         XCTAssertEqual(updated.sleepHrOnly, true)
+    }
+
+    func testASecondPassOverTheSameHeartRateScoresNoCycleAgain() async throws {
+        let store = try await WhoopStore.inMemory()
+        try await store.upsertDevice(id: "strap", mac: nil, name: "WHOOP")
+        let midnight = 1_700_006_400
+        let onset = midnight - 3_600, wake = midnight + 7 * 3_600
+        try await store.insert(Streams(hr: stride(from: onset, to: wake + 4 * 3_600, by: 30)
+            .map { HRSample(ts: $0, bpm: 60 + ($0 / 30) % 60) }), deviceId: "strap")
+        let day = AnalyticsEngine.dayString(wake, offsetSec: 0)
+        let night = DayCycleIntelligenceIntegration.Night(
+            daily: DailyMetric(
+                day: day, totalSleepMin: 480, efficiency: 0.9, deepMin: 90, remMin: 100, lightMin: 290,
+                disturbances: 1, restingHr: 55, avgHrv: 60, recovery: nil, strain: nil, exerciseCount: nil,
+                spo2Pct: nil, skinTempDevC: nil, respRateBpm: nil, steps: nil, activeKcalEst: nil),
+            sleeps: [CachedSleepSession(startTs: onset, endTs: wake, efficiency: 0.9, restingHr: 55,
+                                        avgHrv: 60, stagesJSON: nil)],
+            workouts: [], owner: "strap")
+        func pass(now: Int, cache: DayCycleIntelligenceIntegration.Cache) async
+            -> DayCycleIntelligenceIntegration.Result {
+            await DayCycleIntelligenceIntegration.compute(
+                nights: [night], editedRows: [], store: store, candidates: [(owner: "strap", priority: 0)],
+                physiologyOwners: ["strap"], workouts: [], windowStart: onset - 86_400, now: now,
+                offsetSec: 0, habitualMidsleepSec: nil, ticksPerStep: 1, mode: .sleepOnset, cache: cache,
+                profile: UserProfile(), maxHROverride: 190, effortMethod: PuffinExperiment.effortMethod)
+        }
+        let first = await pass(now: wake + 4 * 3_600, cache: .init())
+        XCTAssertEqual([first.cache.loadHits, first.cache.loadMisses], [0, 1])
+
+        // A minute later with no new heart rate: the open cycle is not scored again.
+        let second = await pass(now: wake + 4 * 3_600 + 60, cache: first.cache)
+        XCTAssertEqual([second.cache.loadHits, second.cache.loadMisses], [1, 0])
+        XCTAssertEqual(second.strainByWakeDay, first.strainByWakeDay)
+        XCTAssertEqual(second.caloriesByWakeDay, first.caloriesByWakeDay)
+
+        try await store.insert(Streams(hr: [HRSample(ts: wake + 4 * 3_600 + 30, bpm: 150)]), deviceId: "strap")
+        let third = await pass(now: wake + 4 * 3_600 + 60, cache: second.cache)
+        XCTAssertEqual([third.cache.loadHits, third.cache.loadMisses], [0, 1])
     }
 
     func testBoundaryRecoveryPropagatesSessionReadFailure() async {

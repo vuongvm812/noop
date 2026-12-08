@@ -143,13 +143,12 @@ struct SleepView: View {
     }
 
     var body: some View {
-        // Resolve the memoized model for THIS render. `dataKey` is O(1)-ish (counts + last-row
-        // identity), so comparing it every render is cheap. When it matches the cached key we
-        // reuse the cached model untouched — the many body re-evaluations from hover/animation/
-        // 1Hz HR ticks pay nothing. When it differs (or on first render) we build once, here,
-        // synchronously, so the very first frame already shows content (no empty-state flash).
+        // Resolve the memoized model for THIS render. While none is committed, a new key is built here,
+        // synchronously, so arriving content shows at once (no empty-state flash). A committed model stays
+        // on screen while `.task(id: dataKey)` builds its successor off the main actor, so a data change
+        // never rebuilds the whole history inside a render.
         let key = dataKey
-        let resolved: SleepModel? = (key == modelKey) ? model : buildModel()
+        let resolved: SleepModel? = model ?? (key == modelKey ? nil : buildModel())
         // Title lives inside the immersive night hero (Bevel-style composition). Omit the scaffold
         // header + generic sky so the Rest world owns the upper band and everything below returns to
         // the normal Sleep canvas. Empty state still gets a plain scaffold title for orientation.
@@ -199,15 +198,6 @@ struct SleepView: View {
             // Persist the freshly-built model so subsequent renders with the same inputs hit
             // the cache. Writing State during body is not allowed, so commit it after layout;
             // `resolved` already drives THIS frame, so there is no flash and no extra rebuild.
-            .onChangeCompat(of: key) { newKey in
-                modelKey = newKey
-                navDaysCache = SleepModel.navDays(navSessions: navSessions)
-                model = buildModel()
-                // New data invalidates a navigated offset — the same offset would silently
-                // point at a different session. Snap back to last night. (#160)
-                nightOffset = 0
-                navNight = nil
-            }
             // The navigated night is decoded once per ◀/▶ press, never per body pass —
             // `decodedNight` JSON-decodes and body re-evaluates at 1Hz while HR streams. (#160)
             .onChangeCompat(of: nightOffset) { newOffset in
@@ -216,7 +206,7 @@ struct SleepView: View {
                 observeResultChange()
             }
             .onAppear {
-                if modelKey != key {
+                if model == nil {
                     modelKey = key
                     model = resolved
                     nightOffset = 0
@@ -233,10 +223,11 @@ struct SleepView: View {
             }
             // Load EVERY sleep block across BOTH sources (un-deduplicated) so the hero's ◀/▶ can
             // browse split-sleep days the dashboard collapses — including Bluetooth-only nights,
-            // whose blocks live under the computed source. Re-runs whenever a sync/import bumps
-            // refreshSeq; snaps back to the newest day and rebuilds the model so offset 0 reflects
+            // whose blocks live under the computed source. Re-runs whenever the repo's inputs move
+            // (a sync/import bumps refreshSeq); snaps back to the newest day, since the same offset would
+            // silently point at a different session (#160), and rebuilds the model so offset 0 reflects
             // the freshly-loaded blocks. (#170)
-            .task(id: repo.refreshSeq) {
+            .task(id: key) {
                 let refresh = repo.refreshSeq
                 let sessions = await repo.allSleepSessions()
                 // Load the learned habitual midsleep the engine used, so the main-night pick aligns to it
@@ -245,15 +236,20 @@ struct SleepView: View {
                 // Per-epoch motion for every block (#407), keyed by detected start. mergeDay reads only the
                 // already-resolved group's entries — this just pre-fetches them all so the model build is sync.
                 let motions = await repo.sessionMotions(sessions: sessions)
-                guard !Task.isCancelled, refresh == repo.refreshSeq else { return }
+                let inputs = modelInputs(allSessions: sessions, habitual: habitual, motions: motions)
+                let browsable = sessions.isEmpty ? repo.sleeps : sessions
+                let (built, days) = await Task.detached(priority: .userInitiated) {
+                    (SleepModel.build(inputs), SleepModel.navDays(navSessions: browsable))
+                }.value
+                guard !Task.isCancelled, key == dataKey else { return }
                 allSessions = sessions
                 habitualMidsleepSec = habitual
                 motionByStart = motions
                 nightOffset = 0
                 navNight = nil
-                modelKey = dataKey
-                navDaysCache = SleepModel.navDays(navSessions: navSessions)
-                model = buildModel()
+                modelKey = key
+                navDaysCache = days
+                model = built
                 loadedSleepRefresh = refresh
                 observeResultChange()
             }
@@ -1758,15 +1754,21 @@ struct SleepView: View {
     /// the pure `SleepModel.build(_:)` (SleepModel.swift), which the Today host also calls. Returns
     /// nil when there is no usable latest night (renders empty state).
     private func buildModel() -> SleepModel? {
-        SleepModel.build(SleepModelInputs(
+        SleepModel.build(modelInputs(allSessions: allSessions, habitual: habitualMidsleepSec,
+                                     motions: motionByStart))
+    }
+
+    private func modelInputs(allSessions: [CachedSleepSession], habitual: Int?,
+                             motions: [Int: [Double]]) -> SleepModelInputs {
+        SleepModelInputs(
             days: repo.days,
             sleeps: repo.sleeps,
             allSessions: allSessions,
             importedSleep: repo.importedSleep,
-            habitualMidsleepSec: habitualMidsleepSec,
-            motionByStart: motionByStart,
+            habitualMidsleepSec: habitual,
+            motionByStart: motions,
             computedSleep: repo.computedSleep,
-            age: profile.age > 0 ? profile.age : nil))
+            age: profile.age > 0 ? profile.age : nil)
     }
 
     // MARK: - Derived model
@@ -1781,7 +1783,8 @@ struct SleepView: View {
     /// The browsable DAY list — a thin wrapper over the shared `SleepModel.navDays`, which is the
     /// source of truth the builder and the ◀/▶ nav both read (no duplicated grouping). (#170)
     private var navDays: [[CachedSleepSession]] {
-        navDaysCache ?? SleepModel.navDays(navSessions: navSessions)
+        // An empty cache from a no-data build is recomputed, so it cannot lag a newly built model.
+        navDaysCache.flatMap { $0.isEmpty ? nil : $0 } ?? SleepModel.navDays(navSessions: navSessions)
     }
 
     /// The device's current UTC offset (seconds east), evaluated once per pick. Feeds the selector's

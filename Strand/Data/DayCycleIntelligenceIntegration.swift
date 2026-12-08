@@ -3,7 +3,9 @@ import StrandAnalytics
 import WhoopProtocol
 import WhoopStore
 
-@MainActor enum DayCycleIntelligenceIntegration {
+/// Not actor-isolated: `compute` reads and scores whole days of samples, so it runs off the main actor and
+/// hands its updated cache back to the caller.
+enum DayCycleIntelligenceIntegration {
     static let onsetKey = "day_cycle_onset_ts"
     static let pageSize = 10_000
 
@@ -25,6 +27,7 @@ import WhoopStore
         let onsetByWakeDay: [String: Int]
         let firstWakeDay: String?
         let markerUpdate: MarkerUpdate
+        var cache = Cache()
     }
     struct PersistedBoundary {
         let boundary: PhysiologicalSteps.CycleBoundary
@@ -40,9 +43,13 @@ import WhoopStore
     fileprivate struct CachedLoad {
         let key: String; let strain: Double?; let calories: Double?
     }
-    final class Cache {
+    struct Cache {
         fileprivate var cycles: [String: CachedCycle] = [:]
         fileprivate var loads: [String: CachedLoad] = [:]
+        /// Cycles whose Effort and calories the last `compute` took from the cache, and had to score.
+        fileprivate(set) var loadHits = 0
+        fileprivate(set) var loadMisses = 0
+        init() {}
     }
     private static func computedId(_ owner: String) -> String { owner + "-noop" }
 
@@ -101,7 +108,7 @@ import WhoopStore
             return Result(stepsByWakeDay: [:], strainByWakeDay: [:], caloriesByWakeDay: [:],
                           workoutCountByWakeDay: [:], onsetByWakeDay: [:], firstWakeDay: nil,
                           markerUpdate: .replace(points: [], sourceIds: Array(Set(
-                            candidates.map { computedId($0.owner) })).sorted()))
+                            candidates.map { computedId($0.owner) })).sorted()), cache: cache)
         }
         let editsByDay = Dictionary(grouping: editedRows) {
             AnalyticsEngine.dayString($0.endTs, offsetSec: offsetSec)
@@ -157,7 +164,7 @@ import WhoopStore
             trace?("stepsCycle status=error error=boundaryRecoveryRead")
             return Result(stepsByWakeDay: [:], strainByWakeDay: [:], caloriesByWakeDay: [:],
                           workoutCountByWakeDay: [:], onsetByWakeDay: [:], firstWakeDay: nil,
-                          markerUpdate: .preserve)
+                          markerUpdate: .preserve, cache: cache)
         }
         for item in recovered {
             boundaries.append(item.boundary); wakeDayById[item.boundary.sleepId] = item.wakeDay
@@ -176,6 +183,9 @@ import WhoopStore
         }
 
         let windows = PhysiologicalSteps.cycleWindows(boundaries, now: now)
+        var cache = cache
+        cache.loadHits = 0
+        cache.loadMisses = 0
         cache.cycles = cache.cycles.filter { entry in windows.contains(where: { $0.sleepId == entry.key }) }
         cache.loads = cache.loads.filter { entry in windows.contains(where: { $0.sleepId == entry.key }) }
         let priorities = Dictionary(candidates.map { ($0.owner, $0.priority) }, uniquingKeysWith: min)
@@ -209,21 +219,29 @@ import WhoopStore
             var hrWitness: [String] = []
             if hrEndInclusive >= window.onset {
                 for owner in owners {
-                    let fp = try? await store.hrFingerprint(deviceId: owner, from: window.onset, to: hrEndInclusive)
-                    hrWitness.append("\(owner)=\(fp.map { "\($0.count):\($0.maxTs)" } ?? "unread")")
+                    let fp = try? await store.hrUnionFingerprint(deviceId: owner, from: window.onset, to: hrEndInclusive)
+                    hrWitness.append("\(owner)=\(fp ?? "unread")")
                 }
             }
-            let loadKey = "\(window.onset)-\(window.endExclusive)|\(hrWitness.joined(separator: ","))"
+            // The open cycle ends at `now`, which is no input of its own: the witness already says which
+            // samples that end admits, so the clock is left out and an unchanged cycle is not re-scored.
+            let active = window.endExclusive == now
+            let loadKey = "\(window.onset)-\(active ? 0 : window.endExclusive)|\(hrWitness.joined(separator: ","))"
                 + "|rhr=\(restingHR)|max=\(effectiveMaxHR.map { "\($0)" } ?? "nil")|\(effortMethod)|\(profile.cacheKey)"
             let load: CachedLoad
             if let hit = cache.loads[window.sleepId], hit.key == loadKey, !hrWitness.contains(where: { $0.hasSuffix("=unread") }) {
                 load = hit
+                cache.loadHits += 1
             } else {
+                cache.loadMisses += 1
                 var hrByTimestamp: [Int: HRSample] = [:]
+                var readFailed = false
                 if hrEndInclusive >= window.onset {
                     for owner in owners {
-                        let rows = (try? await store.hrSamples(
-                            deviceId: owner, from: window.onset, to: hrEndInclusive, limit: 200_000)) ?? []
+                        let read = try? await store.hrSamples(
+                            deviceId: owner, from: window.onset, to: hrEndInclusive, limit: 200_000)
+                        if read == nil { readFailed = true }
+                        let rows = read ?? []
                         for row in rows where hrByTimestamp[row.ts] == nil { hrByTimestamp[row.ts] = row }
                     }
                 }
@@ -234,7 +252,8 @@ import WhoopStore
                                                 method: effortMethod, sex: profile.sex),
                     calories: cycleHR.isEmpty ? nil : Calories.estimateDayCalories(
                         cycleHR, profile: profile, hrmax: effectiveMaxHR, restingHR: restingHR))
-                cache.loads[window.sleepId] = load
+                // A failed read is not cached, so the next pass retries it.
+                if !readFailed { cache.loads[window.sleepId] = load }
             }
             if let strain = load.strain { strains[day] = strain }
             if let kcal = load.calories { calories[day] = kcal }
@@ -263,7 +282,6 @@ import WhoopStore
             let segments = PhysiologicalSteps.ownerSegmentsFromCoverage(
                 window, coverage: coverage, fallbackOwner: fallback)
             guard !segments.isEmpty else { continue }
-            let active = window.endExclusive == now
             let identity = segments.enumerated().map { index, segment in
                 "\(segment.owner):\(segment.onset)-\(active && index == segments.count - 1 ? 0 : segment.endExclusive)"
             }.joined(separator: ",")
@@ -341,7 +359,7 @@ import WhoopStore
             workoutCountByWakeDay: workoutCounts, onsetByWakeDay: onsets,
             firstWakeDay: wakeDayById.values.min(), markerUpdate: .replace(
                 points: recoveredMarkers,
-                sourceIds: Array(Set(candidates.map { computedId($0.owner) })).sorted()))
+                sourceIds: Array(Set(candidates.map { computedId($0.owner) })).sorted()), cache: cache)
     }
 
     static func applying(_ result: Result, to daily: DailyMetric) -> DailyMetric {

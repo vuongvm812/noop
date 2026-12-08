@@ -76,7 +76,9 @@ public actor WhoopStore {
     var v18AuxRowsSincePrune: [String: Int] = [:]
     var stepDataRevision = StepDataRevisionIndex()
     let revisionInstanceToken = UUID().uuidString
-    let dbWriter: any DatabaseWriter
+    nonisolated let dbWriter: any DatabaseWriter
+    /// The read-only connection `changeToken()` asks, opened on first use.
+    var versionProbe: DatabaseQueue?
 
     /// Read-only handle to the underlying GRDB writer for the synchronous `DeviceRegistryStore`.
     /// `nonisolated` because a GRDB `DatabaseWriter` (here a `DatabasePool`) is `Sendable` and
