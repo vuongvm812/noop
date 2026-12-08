@@ -49,11 +49,27 @@ final class SyncPerfBenchmarkTests: XCTestCase {
     /// Runs `work` and reports how long it took and the CPU the main thread spent meanwhile, which includes
     /// the host app's own idle activity (the "idle" line is that floor).
     private func measure(_ label: String, _ work: () async -> Void) async -> String {
+        // A 1 ms heartbeat on the main actor: the longest gap between two beats is the longest main stall.
+        let beat = Task { @MainActor () -> Double in
+            var last = DispatchTime.now().uptimeNanoseconds, worst: UInt64 = 0
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000)
+                let now = DispatchTime.now().uptimeNanoseconds
+                worst = max(worst, now &- last)
+                last = now
+            }
+            return Double(worst) / 1_000_000
+        }
+        await Task.yield()
         let cpuStart = mainThreadCPUms()
         let start = DispatchTime.now().uptimeNanoseconds
         await work()
         let wall = Double(DispatchTime.now().uptimeNanoseconds &- start) / 1_000_000
-        return String(format: "%@: wall %.0f ms, main-thread CPU %.0f ms", label, wall, mainThreadCPUms() - cpuStart)
+        let cpu = mainThreadCPUms() - cpuStart
+        beat.cancel()
+        let stall = await beat.value
+        return String(format: "%@: wall %.0f ms, main-thread CPU %.0f ms, longest main stall %.0f ms",
+                      label, wall, cpu, stall)
     }
 
     /// CPU the main thread has used; the class is `@MainActor`, so this is read on it.
@@ -100,12 +116,22 @@ final class SyncPerfBenchmarkTests: XCTestCase {
         report.append(await measure("cold analyzeRecent") {
             await engine.analyzeRecent(force: true, skipIfUnchanged: false, triggerLabel: "bench")
         })
-        for round in 1...2 {
+        // One hand-edited night, so a pass has a night to self-heal.
+        if let night = repo.sleeps.dropLast().last {
+            await repo.editSleepTimes(detectedStartTs: night.startTs, oldEndTs: night.endTs,
+                                      storedStagesJSON: night.stagesJSON,
+                                      newStartTs: night.effectiveStartTs + 600, newEndTs: night.endTs)
+            await manualRound(repo, engine)
+        }
+        report.append("seeded sleep nights \(repo.sleeps.count)")
+        for round in 1...3 {
             let seq = repo.refreshSeq
             report.append(await measure("manual round \(round), nothing new") {
                 await self.manualRound(repo, engine)
             })
             report.append("manual round \(round): refreshSeq bumps \(repo.refreshSeq - seq)")
+            report.append("manual round \(round): day-cycle loads cached \(engine.dayCycleCache.loadHits) "
+                          + "scored \(engine.dayCycleCache.loadMisses)")
         }
         report.append(await measure("race history, unchanged inputs") {
             _ = await repo.racePredictions(persistHistory: true)

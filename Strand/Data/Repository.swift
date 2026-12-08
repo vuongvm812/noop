@@ -248,14 +248,52 @@ final class Repository: ObservableObject {
     /// When the last manual sync's forced recompute was published.
     @Published private(set) var lastManualRecomputeAt: Date?
 
-    /// Reload every screen once after a manual recompute: a refresh, plus the bump it skips when the merged
-    /// caches did not change, since stress, race predictions and the weekly digest are derived at view time.
+    /// What the screens derive their figures from beyond the merged caches: workouts, series, sessions and raw
+    /// streams read at view time, and the day those reads are anchored on.
+    private struct ViewRevision: Equatable {
+        let data: Int
+        let deviceId: String
+        let day: String
+        let logicalDay: String
+        let utcOffset: Int
+    }
+    /// The revision the screens were last told about, taken before the `refreshSeq` bump that told them.
+    private var publishedViewRevision: ViewRevision?
+
+    /// nil when the store cannot be read. Runs on a reader of the pool, not on the main actor.
+    private func viewRevision(store: WhoopStore, deviceId: String, at date: Date) async -> ViewRevision? {
+        guard let data = try? await store.viewDataFingerprint() else { return nil }
+        return ViewRevision(data: data, deviceId: deviceId, day: Self.localDayKey(date),
+                            logicalDay: Self.logicalDayKey(date),
+                            utcOffset: TimeZone.current.secondsFromGMT(for: date))
+    }
+
+    /// Publish a manual recompute: a refresh, plus a bump when the merged caches held still but something a
+    /// screen reads at view time moved. Neither moved, nothing reloads; the surfaces that follow the recompute
+    /// itself (the weekly digest) key on `lastManualRecomputeAt`.
     func publishManualRecompute(at date: Date = Date()) async {
         let before = refreshSeq
         await refresh()
+        var revision: ViewRevision?
+        if refreshSeq == before, let store = await ensureStore() {
+            revision = await viewRevision(store: store, deviceId: deviceId, at: date)
+        }
         lastManualRecomputeAt = date
-        if refreshSeq == before { refreshSeq += 1 }
+        // A bump since `before` already recorded its revision. An unreadable one counts as changed.
+        if refreshSeq == before, revision == nil || revision != publishedViewRevision {
+            publishedViewRevision = revision
+            refreshSeq += 1
+        }
     }
+
+    /// The state a memoized read was taken in, or nil when it cannot be told and nothing may be reused. Any
+    /// committed write moves it, so a hit is exactly what a fresh read would return.
+    private func readStamp(store: WhoopStore) async -> String? {
+        guard let token = try? await store.changeToken() else { return nil }
+        return "\(ObjectIdentifier(store))|\(token)|\(deviceId)|\(refreshSeq)|\(Self.localDayKey(Date()))"
+    }
+    private var workoutMemo: [Int: (key: String, rows: [WorkoutRow])] = [:]
+    private var exploreMemo: (stamp: String, byArguments: [String: [(day: String, value: Double)]]) = ("", [:])
 
     /// #989: bumped by every hydration mutation (log / edit / delete). Today's hydration card re-reads on
     /// this instead of waiting for a full `refreshSeq` data refresh, which a hydration write never causes,
@@ -1034,11 +1072,11 @@ final class Repository: ObservableObject {
     /// marked `Sendable` (its `DailyMetric`/`CachedSleepSession` members aren't formally `Sendable`); it
     /// crosses the `Task.detached` boundary the same way the engine's `DayResult` already does under this
     /// project's `minimal` strict-concurrency setting (SWIFT_STRICT_CONCURRENCY: minimal, Swift 5 mode).
-    private struct MergedCaches {
+    private struct MergedCaches: Equatable {
         let importedSleep: [String: ImportedSleepFigures]
         let computedSleep: [String: ImportedSleepFigures]
         let days: [DailyMetric]
-        let chargeBaselineInputs: ChargeBaselines.Inputs
+        let chargeBaselineInputs: ChargeBaselines.Inputs?
         let watchRows: [DailyMetric]
         let sleeps: [CachedSleepSession]
         let vitalRows: [SourcedDailyMetric]
@@ -1133,6 +1171,7 @@ final class Repository: ObservableObject {
         refreshGen &+= 1
         let myGen = refreshGen
         let now = Date()
+        let readDeviceId = deviceId
         let fromDay = Self.dayString(now.addingTimeInterval(-Double(nDays) * 86_400))
         let toDay = Self.dayString(now.addingTimeInterval(86_400))
         let nowTs = Int(now.timeIntervalSince1970)
@@ -1178,6 +1217,11 @@ final class Repository: ObservableObject {
         let seedSources = historyById.filter { seedIds.contains($0.id) }
             .flatMap { entry in entry.rows.map { ChargeBaselines.SourceDay(day: $0.day, sourceId: entry.id) } }
         let ownFallbackId = deviceId
+        // What is published now, for the diff the detached merge makes: comparing the full history is work too.
+        let published = loaded ? MergedCaches(
+            importedSleep: importedSleep, computedSleep: computedSleep, days: days,
+            chargeBaselineInputs: chargeBaselineInputs, watchRows: watchRows, sleeps: sleeps,
+            vitalRows: vitalRows, freshness: freshness) : nil
 
         // Export-verbatim sleep figures (long-format metricSeries rows from WhoopImporter).
         // SleepView prefers these per day over its APPROXIMATE recomputations.
@@ -1195,7 +1239,7 @@ final class Repository: ObservableObject {
         // Merge + sort OFF the main actor (FIX 3): the figures build, the two O(n log n) daily/sleep merges,
         // the source-row sort, and the freshness counts are all pure over the rows just read, so they run in
         // a detached task and the main actor stays free for SwiftUI during a deep-history refresh.
-        let merged: MergedCaches = await Task.detached(priority: .utility) {
+        let (merged, unchanged): (MergedCaches, Bool) = await Task.detached(priority: .utility) {
             var fig: [String: ImportedSleepFigures] = [:]
             for p in perf { fig[p.day, default: ImportedSleepFigures()].performancePct = p.value }
             for p in cons { fig[p.day, default: ImportedSleepFigures()].consistencyPct = p.value }
@@ -1217,7 +1261,7 @@ final class Repository: ObservableObject {
             // and IntelligenceEngine re-keys the computed DAILY row from it; collect those edited days so the
             // merge lets the computed row's SLEEP fields win there (imports still win on every un-edited day).
             let editedDays = Self.userEditedDays(compSleep)
-            return MergedCaches(
+            let result = MergedCaches(
                 importedSleep: fig,
                 computedSleep: computedFig,
                 days: Self.mergeActivityFileSteps(
@@ -1241,6 +1285,7 @@ final class Repository: ObservableObject {
                                            history: historySourced),
                 freshness: Self.computeFreshness(imported: imported, computed: computed, apple: apple,
                                                  importedSleeps: impSleep, computedSleeps: compSleep))
+            return (result, result == published)
         }.value
 
         // Generation guard (#review): if a newer refresh() started while this one merged off-actor, drop
@@ -1251,16 +1296,11 @@ final class Repository: ObservableObject {
         // loaded once, skip the re-publish and the `refreshSeq` bump entirely , assigning an equal value to
         // an @Published prop still fires objectWillChange, so the skip must cover the assignments too. This
         // is what stops the analyze-tail's burst of refresh() calls each re-firing TodayView.loadAll().
-        let unchanged = loaded
-            && merged.days == days
-            && merged.chargeBaselineInputs == chargeBaselineInputs
-            && merged.watchRows == watchRows
-            && merged.sleeps == sleeps
-            && merged.importedSleep == importedSleep
-            && merged.computedSleep == computedSleep
-            && merged.vitalRows == vitalRows
-            && merged.freshness == freshness
         guard !unchanged else { return }
+
+        // Taken before the bump, so a write the screens may miss still differs from it later.
+        let revision = await viewRevision(store: store, deviceId: readDeviceId, at: now)
+        guard myGen == refreshGen else { return }
 
         // One consistent publish per refresh: assign every cache, flip `loaded`, then bump `refreshSeq` so
         // the intraday-updating views reload exactly once for this real change.
@@ -1284,6 +1324,7 @@ final class Repository: ObservableObject {
         // schedules SwiftUI work — but "clear every cache, then publish" is the invariant stated above,
         // and an appended line after the bump is how that invariant quietly stops being true.
         self.exploreAllCache = nil
+        self.publishedViewRevision = revision
         self.refreshSeq += 1
     }
 
@@ -2101,16 +2142,43 @@ final class Repository: ObservableObject {
         guard !edited.isEmpty else { return [] }
         var healed = false
         for row in edited {
+            // The same locked window over the same raw rows and engine flags re-derives the same stages, so a
+            // night already checked in that state is not re-read.
+            let inputs = await restageInputs(start: row.effectiveStartTs, end: row.endTs, store: store)
+            func checked(_ stagesJSON: String?) -> String? { inputs.map { "\($0)|\(stagesJSON ?? "")" } }
+            if let key = checked(row.stagesJSON), healChecked[row.startTs] == key { continue }
             // Re-derive over the LOCKED corrected window (effective onset → wake). Skip when the raw
             // isn't dense yet, or when the result already matches what's stored (steady state , no write).
+            #if DEBUG
+            loadFireCounts["restage", default: 0] += 1
+            #endif
             guard let newJSON = await restageFromRaw(start: row.effectiveStartTs, end: row.endTs),
-                  newJSON != row.stagesJSON else { continue }
+                  newJSON != row.stagesJSON else {
+                healChecked[row.startTs] = checked(row.stagesJSON)
+                continue
+            }
             let n = (try? await store.updateSleepStages(deviceId: computedDeviceId,
                                                         detectedStartTs: row.startTs,
                                                         stagesJSON: newJSON)) ?? 0
-            if n > 0 { healed = true }
+            if n > 0 {
+                healed = true
+                healChecked[row.startTs] = checked(newJSON)
+            }
         }
         return healed ? await editedRows() : edited
+    }
+
+    /// Edited nights `selfHealEditedStages` has already checked, by detected onset.
+    private var healChecked: [Int: String] = [:]
+
+    /// Everything `restageFromRaw` reads for a window, as a witness: nil when it cannot be read.
+    private func restageInputs(start: Int, end: Int, store: WhoopStore) async -> String? {
+        let lo = start - 3_600, hi = end + 3_600
+        guard let hr = try? await store.hrFingerprint(deviceId: deviceId, from: lo, to: hi),
+              let streams = try? await store.dayStreamFingerprint(deviceId: deviceId, from: lo, to: hi)
+        else { return nil }
+        return "\(start)-\(end)|\(deviceId)|\(hr.count):\(hr.maxTs)|\(streams)"
+            + "|v2=\(PuffinExperiment.experimentalSleepV2Enabled)|wake=\(PuffinExperiment.motionAwareWakeEnabled)"
     }
 
     // MARK: - Metric explorer reads (generic substrate)
@@ -2730,6 +2798,21 @@ final class Repository: ObservableObject {
     /// byte-identical. The flag is forwarded to the non-strap `series(...)` delegation below so every source
     /// path honours it.
     func exploreSeries(key: String, source: String, days: Int = 4000, fullHistory: Bool = false) async -> [(day: String, value: Double)] {
+        // Today, the widgets and the cards ask for the same series within one reload, and each answer walks
+        // all of `self.days` on the main actor, so an unchanged store answers from the memo.
+        guard let store = await ensureStore(), let stamp = await readStamp(store: store) else {
+            return await readExploreSeries(key: key, source: source, days: days, fullHistory: fullHistory)
+        }
+        let arguments = "\(source)|\(key)|\(days)|\(fullHistory)"
+        if exploreMemo.stamp == stamp, let hit = exploreMemo.byArguments[arguments] { return hit }
+        let series = await readExploreSeries(key: key, source: source, days: days, fullHistory: fullHistory)
+        if exploreMemo.stamp != stamp { exploreMemo = (stamp, [:]) }
+        exploreMemo.byArguments[arguments] = series
+        return series
+    }
+
+    private func readExploreSeries(key: String, source: String, days: Int,
+                                   fullHistory: Bool) async -> [(day: String, value: Double)] {
         guard source == "my-whoop" else {
             return Self.oneSkinTempScale(key: key, await series(key: key, source: source, days: days, fullHistory: fullHistory))
         }
@@ -3082,8 +3165,26 @@ final class Repository: ObservableObject {
     /// user's prior "not a workout" decisions and the confirmation card cannot resurrect those windows.
     func workoutRows(days: Int = 4000) async -> [WorkoutRow] {
         guard let store = await ensureStore() else { return [] }
-        let visible = await dedupedWorkoutRows(days: days, store: store, trace: true)
-        return await reconcileWorkoutHrWithTrace(visible, store: store)
+        return await reconciledWorkoutRows(days: days, store: store, trace: true)
+    }
+
+    /// The deduped union with its strap heart rate reconciled, memoized: Today, the Workouts list, the
+    /// scoring pass and the race predictions all ask for it around one sync.
+    private func reconciledWorkoutRows(days: Int, store: WhoopStore, trace: Bool) async -> [WorkoutRow] {
+        // A traced read must run, or the Workouts test mode would lose its lines to a memo hit.
+        let tracing = trace && TestCentre.active(.workouts) && workoutsLog != nil
+        var key: String?
+        if !tracing, let stamp = await readStamp(store: store) {
+            key = "\(stamp)|\(dismissedDetectedSpans)|\(String(describing: strainProfile))|\(PuffinExperiment.effortMethod)"
+        }
+        if let key, let memo = workoutMemo[days], memo.key == key { return memo.rows }
+        #if DEBUG
+        loadFireCounts["workoutRows", default: 0] += 1
+        #endif
+        let visible = await dedupedWorkoutRows(days: days, store: store, trace: trace)
+        let rows = await reconcileWorkoutHrWithTrace(visible, store: store)
+        if let key { workoutMemo[days] = (key, rows) }
+        return rows
     }
 
     /// Race predictions from every run in the same deduped, dismissed-filtered workout union the Workouts
@@ -3098,8 +3199,7 @@ final class Repository: ObservableObject {
     func racePredictions(persistHistory: Bool = true) async -> RacePredictor.Result {
         let now = Int(Date().timeIntervalSince1970)
         guard let store = await ensureStore() else { return RacePredictor.predictions(runs: [], nowTs: now) }
-        let rows = await reconcileWorkoutHrWithTrace(
-            dedupedWorkoutRows(days: 4000, store: store, trace: false), store: store)
+        let rows = await reconciledWorkoutRows(days: 4000, store: store, trace: false)
         let runs = rows.map(Self.raceRun)
         let days = Self.raceHistoryDays(now: now, count: persistHistory ? RacePredictor.historyDays() : 1)
         let inputs = await raceInputs(store: store, days: days)
@@ -3179,12 +3279,15 @@ final class Repository: ObservableObject {
             store: store, key: "vo2max_est", from: iso(first - RacePredictor.vo2maxMaxAgeDays()), to: iso(last))
             .compactMap { p in Baselines.isoEpochDay(p.day).map { RacePredictor.DayValue(epochDay: $0, value: p.value) } }
         let hrMax = strainProfile?.hrMax
-        return days.map { d in
-            RacePredictor.HistoryDay(epochDay: d.epochDay, asOfTs: d.asOfTs, inputs: RacePredictor.Inputs(
-                hrMax: hrMax,
-                restingHr: RacePredictor.restingHrAsOf(rhr, epochDay: d.epochDay),
-                vo2max: RacePredictor.vo2maxAsOf(vo2, epochDay: d.epochDay)))
-        }
+        // A year of days, each scanning both series.
+        return await Task.detached(priority: .utility) {
+            days.map { d in
+                RacePredictor.HistoryDay(epochDay: d.epochDay, asOfTs: d.asOfTs, inputs: RacePredictor.Inputs(
+                    hrMax: hrMax,
+                    restingHr: RacePredictor.restingHrAsOf(rhr, epochDay: d.epochDay),
+                    vo2max: RacePredictor.vo2maxAsOf(vo2, epochDay: d.epochDay)))
+            }
+        }.value
     }
 
     /// Replays the prediction for each of `days` and writes the stored history's changes under the computed
@@ -3305,6 +3408,22 @@ final class Repository: ObservableObject {
     /// == zones == effort by construction. Kotlin twin: `WhoopRepository.fillWorkoutHrFromStrap`.
     private func reconcileWorkoutHrWithTrace(_ rows: [WorkoutRow], store: WhoopStore,
                                              minSamples: Int = 60, cap: Int = 300) async -> [WorkoutRow] {
+        // #961: capture the injected profile ONCE (a Sendable scalar pair) so each child task can compute a
+        // backfill strain off the main actor. nil ⇒ no fill, and the strain slot always comes back nil.
+        // #50: the measured resting HR of the newest day that has one, the value the engine scores the day
+        // and the manual rescore against (#950). The fill used the default 60, so a backfilled workout's
+        // Effort disagreed with the stored one for the same session. nil (no measured day yet) keeps 60.
+        await Self.reconcileWorkoutHr(
+            rows, store: store, strainProfile: strainProfile,
+            restingHR: days.last(where: { $0.restingHr != nil })?.restingHr.map(Double.init),
+            activeStrapId: deviceId, importedIds: importedReadIds, minSamples: minSamples, cap: cap)
+    }
+
+    /// `nonisolated`, so the chunked reads do not resume on the main actor between chunks.
+    nonisolated private static func reconcileWorkoutHr(
+        _ rows: [WorkoutRow], store: WhoopStore, strainProfile: StrainProfile?, restingHR: Double?,
+        activeStrapId: String, importedIds: [String], minSamples: Int, cap: Int
+    ) async -> [WorkoutRow] {
         // #833 (on-open freeze): this used to run a SEQUENTIAL per-row loop, each awaiting one
         // `store.hrSamples(.., limit: 8000)` then reducing up to 8000 ints SYNCHRONOUSLY on the @MainActor
         // (sum + max), for up to `cap` rows. On a deep history that beach-balled first paint. The eligible
@@ -3342,13 +3461,6 @@ final class Repository: ObservableObject {
         // `WorkoutRow` build out of the group means only Sendable scalars cross the task boundary; the row is
         // rebuilt on the main actor in Phase 3. The samples are the very ones the graph + zones + effort use
         // (strap deviceId, COALESCEd PPG fallback). Keyed by row index so reassembly stays in original order.
-        // #961: capture the injected profile ONCE (a Sendable scalar pair) so each child task can compute a
-        // backfill strain off the main actor. nil ⇒ no fill, and the strain slot always comes back nil.
-        let strainProfile = self.strainProfile
-        // #50: the measured resting HR of the newest day that has one, the value the engine scores the day
-        // and the manual rescore against (#950). The fill used the default 60, so a backfilled workout's
-        // Effort disagreed with the stored one for the same session. nil (no measured day yet) keeps 60.
-        let restingHR = days.last(where: { $0.restingHr != nil })?.restingHr.map(Double.init)
         var reduced: [Int: (avg: Int, peak: Int, strain: Double?)] = [:]
         for chunkStart in stride(from: 0, to: eligibleIndices.count, by: readChunk) {
             let chunk = eligibleIndices[chunkStart..<min(chunkStart + readChunk, eligibleIndices.count)]
@@ -3366,8 +3478,8 @@ final class Repository: ObservableObject {
                     // row's `source` IS its computed strap id ("<base>-noop"), so a bout auto-detected on a 2nd
                     // WHOOP reads "<base>" instead of the active strap's empty window. Resolved on the main actor;
                     // only the resulting Sendable String crosses into the task.
-                    let hrIds = Self.workoutHrDeviceIds(source: rows[idx].source, activeStrapId: deviceId,
-                                                        importedIds: importedReadIds)
+                    let hrIds = Self.workoutHrDeviceIds(source: rows[idx].source, activeStrapId: activeStrapId,
+                                                        importedIds: importedIds)
                     group.addTask { [hrIds] in
                         // #836: aggregate in SQLite over the WHOLE window instead of reducing up to 8000
                         // materialised rows. The old read capped at 8000, so a workout longer than ~2h13m

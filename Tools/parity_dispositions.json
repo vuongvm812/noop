@@ -2077,6 +2077,102 @@
       "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/StreamStore.swift::insert/9#1",
       "identity_sha256": "54c50b2cb0582fdbd76dd936b7ac5a68dd1d80302ed5922ce9b5143f00b426dc",
       "rationale": "Internal GRDB overload behind the public insert, which gained the optional cursor argument for the one-transaction Apple offload write. No stored value changes."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-file",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/StrandImport/Sources/StrandImport/HealthWritebackLedger.swift",
+      "identity_sha256": "498ff87428abdea32fb9c23250c2b29edc5e9d749e0e39169fa153e3e35a6c94",
+      "rationale": "Reconciliation state for the Apple Health write-back, which lives in the iOS HealthKitBridge. The Android Health Connect exporter upserts by client record id and has no counterpart; no stored score changes."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-file",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/Revision.swift",
+      "identity_sha256": "0c450e70368a9147ffb72e02b4b4afa343a9e7f1dd7eb3c8adcb284404275503",
+      "rationale": "In-process change detection for the Apple screens and memos. Its values are only compared with each other in one process, never stored or exported, so there is no byte-identity contract with Android."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/StrandImport/Sources/StrandImport/HealthWritebackLedger.swift::heartRateHourSeconds",
+      "identity_sha256": "0540968147fa26dc2efb2de5ecb5308b5c9a9204212a27b60a2908cf47da1c09",
+      "rationale": "Reconciliation state for the Apple Health write-back, which lives in the iOS HealthKitBridge. The Android Health Connect exporter upserts by client record id and has no counterpart; no stored score changes."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/Revision.swift::bookkeepingTables",
+      "identity_sha256": "4fb8f57308a9b93464349df9d8297dfef977af4954d42a96f34ddcda429c7e32",
+      "rationale": "In-process change detection for the Apple screens and memos. Its values are only compared with each other in one process, never stored or exported, so there is no byte-identity contract with Android."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/Revision.swift::streamTables",
+      "identity_sha256": "7ccc3d561a682955fa5ece1fbbd87c4fbbdfc0326ea86cf36117de845c9f9986",
+      "rationale": "In-process change detection for the Apple screens and memos. Its values are only compared with each other in one process, never stored or exported, so there is no byte-identity contract with Android."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/StrandImport/Sources/StrandImport/HealthWritebackLedger.swift::fingerprint/1#1",
+      "identity_sha256": "73a21aea9d6c8bdb5c774a66f10116bf82acc5761a8ba57a385e5718cea0b56e",
+      "rationale": "Reconciliation state for the Apple Health write-back, which lives in the iOS HealthKitBridge. The Android Health Connect exporter upserts by client record id and has no counterpart; no stored score changes."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/StrandImport/Sources/StrandImport/HealthWritebackLedger.swift::forgetHeartRateHours/1#1",
+      "identity_sha256": "87eed16be488a85f2a8da4d3e54115290e891b6b87d986252b5c899771bd9059",
+      "rationale": "Reconciliation state for the Apple Health write-back, which lives in the iOS HealthKitBridge. The Android Health Connect exporter upserts by client record id and has no counterpart; no stored score changes."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/StrandImport/Sources/StrandImport/HealthWritebackLedger.swift::heartRateHours/3#1",
+      "identity_sha256": "ef9637ad9976df90648121251898fed835548723f7f54b6898d468388b8955c8",
+      "rationale": "Reconciliation state for the Apple Health write-back, which lives in the iOS HealthKitBridge. The Android Health Connect exporter upserts by client record id and has no counterpart; no stored score changes."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/StrandImport/Sources/StrandImport/HealthWritebackLedger.swift::reconcile/4#1",
+      "identity_sha256": "0ec97c7df2d04bd61c7c30245969e873f41a58b7f1a67af80c9069121fce3db7",
+      "rationale": "Reconciliation state for the Apple Health write-back, which lives in the iOS HealthKitBridge. The Android Health Connect exporter upserts by client record id and has no counterpart; no stored score changes."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/Revision.swift::changeToken/0#1",
+      "identity_sha256": "4120d97fbe64899bef9ffb86b0736ee6fbf31e2db4768de222dbb69fafafaf28",
+      "rationale": "In-process change detection for the Apple screens and memos. Its values are only compared with each other in one process, never stored or exported, so there is no byte-identity contract with Android."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/Revision.swift::hrUnionFingerprint/3#1",
+      "identity_sha256": "72948f4bc7eeeab7f7a0a7be96cb6addc660b52e28b4ddfd84269edc88560609",
+      "rationale": "In-process change detection for the Apple screens and memos. Its values are only compared with each other in one process, never stored or exported, so there is no byte-identity contract with Android."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/Revision.swift::viewDataFingerprint/0#1",
+      "identity_sha256": "160ea44d23b40dc19d5815e0fc0a4229ead3664d81137c0e24396fd65d32eb11",
+      "rationale": "In-process change detection for the Apple screens and memos. Its values are only compared with each other in one process, never stored or exported, so there is no byte-identity contract with Android."
     }
   ]
 }

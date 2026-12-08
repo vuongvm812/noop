@@ -29,7 +29,7 @@ final class ManualRecomputeTests: XCTestCase {
         return (store, repo)
     }
 
-    func testANoNewDataRecomputeReusesEveryNightAndStillPublishesOnce() async throws {
+    func testANoNewDataRecomputeReusesEveryNightAndPublishesNothing() async throws {
         let (_, repo) = try await makeStore()
         let engine = IntelligenceEngine(repo: repo, profile: ProfileStore(), deviceId: canonical)
         var cacheLines: [String] = []
@@ -46,7 +46,7 @@ final class ManualRecomputeTests: XCTestCase {
         XCTAssertEqual(repo.refreshSeq, seq, "the pass left the reload to its caller")
         await repo.publishManualRecompute()
 
-        XCTAssertEqual(repo.refreshSeq, seq + 1)
+        XCTAssertEqual(repo.refreshSeq, seq, "nothing moved, so no screen reloads")
         XCTAssertNotNil(repo.lastManualRecomputeAt)
         let line = try XCTUnwrap(cacheLines.first)
         XCTAssertNotNil(line.range(of: #"reused=([1-9]\d*)/\1 "#, options: .regularExpression), line)
@@ -65,6 +65,77 @@ final class ManualRecomputeTests: XCTestCase {
         await repo.publishManualRecompute()
 
         XCTAssertEqual(repo.refreshSeq, seq + 1)
+    }
+
+    func testAPublishAfterARefreshWithNothingNewDoesNotBump() async throws {
+        let (_, repo) = try await makeStore()
+        await repo.refresh()
+        let seq = repo.refreshSeq
+
+        await repo.publishManualRecompute()
+
+        XCTAssertEqual(repo.refreshSeq, seq)
+    }
+
+    func testAChangeOutsideTheMergedCachesBumpsOnce() async throws {
+        let (store, repo) = try await makeStore()
+        await repo.refresh()
+        var seq = repo.refreshSeq
+        let start = midnight(daysAgo: 1) + 3_600
+
+        try await store.insert(Streams(hr: [HRSample(ts: start + 1, bpm: 55)]), deviceId: canonical)
+        await repo.refresh()
+        XCTAssertEqual(repo.refreshSeq, seq, "raw heart rate is not in the merged caches")
+        await repo.publishManualRecompute()
+        XCTAssertEqual(repo.refreshSeq, seq + 1)
+        await repo.publishManualRecompute()
+        XCTAssertEqual(repo.refreshSeq, seq + 1)
+
+        seq = repo.refreshSeq
+        _ = try await store.upsertWorkouts([WorkoutRow(
+            startTs: start, endTs: start + 1_800, sport: "Running", source: "manual", durationS: 1_800,
+            energyKcal: nil, avgHr: 150, maxHr: 170, strain: nil, distanceM: nil, zonesJSON: nil, notes: nil,
+            steps: nil)], deviceId: canonical)
+        await repo.publishManualRecompute()
+        XCTAssertEqual(repo.refreshSeq, seq + 1)
+    }
+
+    func testAnUnchangedEditedNightIsNotRestagedAgain() async throws {
+        let (store, repo) = try await makeStore()
+        let start = midnight(daysAgo: 2) + 3_600, end = start + 6 * 3_600
+        _ = try await store.upsertSleepSessions([CachedSleepSession(
+            startTs: start, endTs: end, efficiency: 0.9, restingHr: 52, avgHrv: 60, stagesJSON: nil)],
+            deviceId: canonical + "-noop")
+        await repo.editSleepTimes(detectedStartTs: start, oldEndTs: end, storedStagesJSON: nil,
+                                  newStartTs: start + 600, newEndTs: end)
+        func restaged() -> Int { repo.loadFireCounts["restage", default: 0] }
+        _ = await repo.selfHealEditedStages(from: start - 86_400, to: end + 86_400)
+        let first = restaged()
+        XCTAssertGreaterThan(first, 0)
+
+        _ = await repo.selfHealEditedStages(from: start - 86_400, to: end + 86_400)
+        XCTAssertEqual(restaged(), first, "same window over the same raw rows")
+
+        try await store.insert(Streams(hr: [HRSample(ts: start + 901, bpm: 55)]), deviceId: canonical)
+        _ = await repo.selfHealEditedStages(from: start - 86_400, to: end + 86_400)
+        XCTAssertEqual(restaged(), first + 1)
+    }
+
+    func testTheWorkoutListIsReadAgainOnlyAfterAWrite() async throws {
+        let (store, repo) = try await makeStore()
+        func reads() -> Int { repo.loadFireCounts["workoutRows", default: 0] }
+        _ = await repo.workoutRows()
+        _ = await repo.workoutRows()
+        XCTAssertEqual(reads(), 1)
+
+        let start = midnight(daysAgo: 1) + 3_600
+        _ = try await store.upsertWorkouts([WorkoutRow(
+            startTs: start, endTs: start + 1_800, sport: "Running", source: "manual", durationS: 1_800,
+            energyKcal: nil, avgHr: 150, maxHr: 170, strain: nil, distanceM: nil, zonesJSON: nil, notes: nil,
+            steps: nil)], deviceId: canonical)
+        let rows = await repo.workoutRows()
+        XCTAssertEqual(reads(), 2)
+        XCTAssertEqual(rows.count, 1)
     }
 
     func testTheRaceHistoryIsReplayedOnlyWhenItsInputsMove() async throws {

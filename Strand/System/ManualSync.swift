@@ -109,6 +109,52 @@ enum ManualSync {
         }
     }
 
+    /// How long one job of a round took.
+    enum Span: Equatable {
+        /// The round did not start it.
+        case notRun
+        /// Still running when the line was written.
+        case running
+        case took(milliseconds: Int)
+
+        static func since(_ start: DispatchTime) -> Span {
+            .took(milliseconds: Int((DispatchTime.now().uptimeNanoseconds &- start.uptimeNanoseconds) / 1_000_000))
+        }
+
+        fileprivate var text: String {
+            switch self {
+            case .notRun: return "-"
+            case .running: return "running"
+            case .took(let ms): return "\(ms)ms"
+            }
+        }
+    }
+
+    /// Where one manual sync round spent its time: the jobs it waited on, which overlap, then the phases that
+    /// followed them one after another. `offload` is the active device's own sync.
+    struct Timings: Equatable {
+        var offload = Span.notRun
+        var healthImport = Span.notRun
+        var garminCloud = Span.notRun
+        var garminWatch = Span.notRun
+        var wait = Span.notRun
+        var recompute = Span.notRun
+        var race = Span.notRun
+        var publish = Span.notRun
+        var writeBack = Span.notRun
+        var total = Span.notRun
+    }
+
+    /// The one strap-log line a round ends with. Durations only.
+    static func timingLine(_ t: Timings) -> String {
+        let fields: [(String, Span)] = [
+            ("offload", t.offload), ("healthImport", t.healthImport), ("garminCloud", t.garminCloud),
+            ("garminWatch", t.garminWatch), ("wait", t.wait), ("recompute", t.recompute), ("race", t.race),
+            ("publish", t.publish), ("writeBack", t.writeBack), ("total", t.total),
+        ]
+        return "Sync: manual timing " + fields.map { "\($0.0)=\($0.1.text)" }.joined(separator: " ")
+    }
+
     /// The strap-log line for the kick. `started` holds only jobs observed to start; a job that was already
     /// running, or a WHOOP request parked for the connect handshake, is said as such.
     static func kickLine(started: [Job], alreadyRunning: [Job] = [], waitingForStrap: Bool = false) -> String {
