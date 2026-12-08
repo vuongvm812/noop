@@ -248,11 +248,13 @@ final class Repository: ObservableObject {
     /// When the last manual sync's forced recompute was published.
     @Published private(set) var lastManualRecomputeAt: Date?
 
-    /// Reload every screen after a manual recompute. `refresh()` leaves `refreshSeq` alone when the merged
-    /// caches did not change, but stress, race predictions and the weekly digest are derived at view time.
-    func publishManualRecompute(at date: Date = Date()) {
+    /// Reload every screen once after a manual recompute: a refresh, plus the bump it skips when the merged
+    /// caches did not change, since stress, race predictions and the weekly digest are derived at view time.
+    func publishManualRecompute(at date: Date = Date()) async {
+        let before = refreshSeq
+        await refresh()
         lastManualRecomputeAt = date
-        refreshSeq += 1
+        if refreshSeq == before { refreshSeq += 1 }
     }
 
     /// #989: bumped by every hydration mutation (log / edit / delete). Today's hydration card re-reads on
@@ -457,11 +459,20 @@ final class Repository: ObservableObject {
     /// because its repository is not device-scoped; this one already knows `importedReadIds`.
     func gravitySamplesUnion(from: Int, to: Int, limit: Int = 200_000) async -> [GravitySample] {
         guard let store = await storeHandle() else { return [] }
+        return (try? await Self.gravityUnion(store: store, ids: rawPhysiologyReadIds(store: store),
+                                             from: from, to: to, limit: limit)) ?? []
+    }
+
+    /// `gravitySamplesUnion` for a reader off the main actor. A failed read counts as empty unless `strict`,
+    /// which throws it; the same holds for `hrUnion` and `rrUnion`.
+    nonisolated static func gravityUnion(store: WhoopStore, ids: [String], from: Int, to: Int,
+                                         limit: Int, strict: Bool = false) async throws -> [GravitySample] {
         var lists: [[GravitySample]] = []
-        for id in rawPhysiologyReadIds(store: store) {   // active strap FIRST → it wins any shared timestamp
-            lists.append((try? await store.gravitySamples(deviceId: id, from: from, to: to, limit: limit)) ?? [])
+        for id in ids {   // active strap FIRST → it wins any shared timestamp
+            do { lists.append(try await store.gravitySamples(deviceId: id, from: from, to: to, limit: limit)) }
+            catch { if strict { throw error }; lists.append([]) }
         }
-        return Self.mergeGravityByTs(lists)
+        return mergeGravityByTs(lists)
     }
 
     /// Merge gravity lists into one time-ordered stream, deduped by timestamp with the FIRST list (the
@@ -1473,16 +1484,24 @@ final class Repository: ObservableObject {
 
     func hrSamples(from: Int, to: Int, limit: Int = 8000) async -> [HRSample] {
         guard let store = await ensureStore() else { return [] }
+        return (try? await Self.hrUnion(store: store, deviceId: deviceId, ids: rawPhysiologyReadIds(store: store),
+                                        from: from, to: to, limit: limit)) ?? []
+    }
+
+    /// `hrSamples(from:to:limit:)` for a reader off the main actor.
+    nonisolated static func hrUnion(store: WhoopStore, deviceId: String, ids: [String], from: Int, to: Int,
+                                    limit: Int, strict: Bool = false) async throws -> [HRSample] {
         // UNION the active strap + canonical so the HR trend renders whether the landed day's raw sits under
         // the re-added strap (live) or the canonical history. Deduped by ts (active strap wins) so an overlap
         // never double-counts; sorted ascending. Single-device install reads one id (byte-identical).
-        let ids = rawPhysiologyReadIds(store: store)
-        guard ids.count != 1 else {
-            return (try? await store.hrSamples(deviceId: deviceId, from: from, to: to, limit: limit)) ?? []
+        func read(_ id: String) async throws -> [HRSample] {
+            do { return try await store.hrSamples(deviceId: id, from: from, to: to, limit: limit) }
+            catch { if strict { throw error }; return [] }
         }
+        guard ids.count != 1 else { return try await read(deviceId) }
         var byTs: [Int: HRSample] = [:]
         for id in ids {
-            for s in (try? await store.hrSamples(deviceId: id, from: from, to: to, limit: limit)) ?? [] where byTs[s.ts] == nil {
+            for s in try await read(id) where byTs[s.ts] == nil {
                 byTs[s.ts] = s
             }
         }
@@ -1493,19 +1512,30 @@ final class Repository: ObservableObject {
     /// active-first, while same-timestamp distinct beats remain intact.
     func rrIntervals(from: Int, to: Int, limit: Int = 8000) async -> [RRInterval] {
         guard let store = await ensureStore() else { return [] }
+        return (try? await Self.rrUnion(store: store, deviceId: deviceId, ids: rawPhysiologyReadIds(store: store),
+                                        from: from, to: to, limit: limit)) ?? []
+    }
+
+    /// `rrIntervals(from:to:limit:)` for a reader off the main actor.
+    nonisolated static func rrUnion(store: WhoopStore, deviceId: String, ids: [String], from: Int, to: Int,
+                                    limit: Int, strict: Bool = false) async throws -> [RRInterval] {
         // Keep each physical strap's independently filtered history after a device switch. Only the
         // ambiguous canonical alias inherits WHOOP 5's unit guard; a confirmed WHOOP 4 keeps its policy.
-        let activeWhoop5 = (try? await store.isWhoop5RRSource(deviceId: deviceId)) == true
-        let ids = rawPhysiologyReadIds(store: store)
+        let activeWhoop5: Bool
+        do { activeWhoop5 = try await store.isWhoop5RRSource(deviceId: deviceId) }
+        catch { if strict { throw error }; activeWhoop5 = false }
         guard ids.count != 1 else {
-            return (try? await store.rrIntervals(deviceId: deviceId, from: from, to: to, limit: limit)) ?? []
+            do { return try await store.rrIntervals(deviceId: deviceId, from: from, to: to, limit: limit) }
+            catch { if strict { throw error }; return [] }
         }
         var lists: [[RRInterval]] = []
         for id in ids {
-            lists.append((try? await store.rrIntervals(deviceId: id, from: from, to: to, limit: limit,
-                unlabelledAliasOfWhoop5: activeWhoop5 && id == Self.whoopSource)) ?? [])
+            do {
+                lists.append(try await store.rrIntervals(deviceId: id, from: from, to: to, limit: limit,
+                    unlabelledAliasOfWhoop5: activeWhoop5 && id == whoopSource))
+            } catch { if strict { throw error }; lists.append([]) }
         }
-        return Self.mergeRRByIdentity(lists)
+        return mergeRRByIdentity(lists)
     }
 
     /// Logical day-start of the most recent day the active device has HR data for, or nil when the store is
@@ -3075,9 +3105,32 @@ final class Repository: ObservableObject {
         let inputs = await raceInputs(store: store, days: days)
         let result = inputs.last.map { RacePredictor.blendedPredictions(runs: runs, nowTs: now, inputs: $0.inputs) }
             ?? RacePredictor.predictions(runs: runs, nowTs: now)
-        if persistHistory { await persistRaceHistory(store: store, runs: runs, days: inputs) }
+        if persistHistory {
+            // The replay covers a year, so it runs only when what it reads moved, or the day did. Today's
+            // `asOfTs` is the clock itself and is left out of that comparison; today's estimates stand in
+            // for it, as a run can age out of the window during the day.
+            let key = RaceReplay(store: ObjectIdentifier(store), computedId: computedDeviceId, runs: runs,
+                                 days: inputs.map {
+                                     RacePredictor.HistoryDay(epochDay: $0.epochDay,
+                                         asOfTs: $0.epochDay == inputs.last?.epochDay ? 0 : $0.asOfTs,
+                                         inputs: $0.inputs)
+                                 }, today: result.estimates)
+            if key != persistedRaceReplay, await persistRaceHistory(store: store, runs: runs, days: inputs) {
+                persistedRaceReplay = key
+            }
+        }
         return result
     }
+
+    /// What the stored race history was last replayed from. In memory, so a launch replays once.
+    private struct RaceReplay: Equatable {
+        let store: ObjectIdentifier
+        let computedId: String
+        let runs: [RacePredictor.Run]
+        let days: [RacePredictor.HistoryDay]
+        let today: [RacePredictor.Estimate?]
+    }
+    private var persistedRaceReplay: RaceReplay?
 
     /// The workout union the Workouts list shows (deduped, dismissed spans removed) over the whole
     /// history, without the display-only HR reconcile. What Moves You reads workout timing from it.
@@ -3137,15 +3190,19 @@ final class Repository: ObservableObject {
     /// Replays the prediction for each of `days` and writes the stored history's changes under the computed
     /// id: new or moved values upserted, a day that no longer predicts deleted under every computed read id
     /// (the chart reads their union, so a stale point under the canonical sibling would otherwise linger).
-    /// The replay runs off the main actor; an unchanged history writes nothing.
-    private func persistRaceHistory(store: WhoopStore, runs: [RacePredictor.Run], days: [RacePredictor.HistoryDay]) async {
-        guard let first = days.first?.epochDay, let last = days.last?.epochDay else { return }
+    /// The replay runs off the main actor; an unchanged history writes nothing. False when a store read or
+    /// write failed.
+    private func persistRaceHistory(store: WhoopStore, runs: [RacePredictor.Run], days: [RacePredictor.HistoryDay]) async -> Bool {
+        guard let first = days.first?.epochDay, let last = days.last?.epochDay else { return true }
+        var ok = true
         let points = await Task.detached(priority: .utility) { RacePredictor.dailyHistory(runs: runs, days: days) }.value
         let keys = RacePredictor.historyKeys()
         let from = Baselines.isoDay(fromEpochDay: first), to = Baselines.isoDay(fromEpochDay: last)
         var stored: [[RacePredictor.DayValue]] = []
         for key in keys {
-            let rows = (try? await store.metricSeries(deviceId: computedDeviceId, key: key, from: from, to: to)) ?? []
+            let read = try? await store.metricSeries(deviceId: computedDeviceId, key: key, from: from, to: to)
+            if read == nil { ok = false }
+            let rows = read ?? []
             stored.append(rows.compactMap { p in
                 Baselines.isoEpochDay(p.day).map { RacePredictor.DayValue(epochDay: $0, value: p.value) }
             })
@@ -3154,13 +3211,17 @@ final class Repository: ObservableObject {
         let writes = changes.compactMap { c in
             c.seconds.map { MetricPoint(day: Baselines.isoDay(fromEpochDay: c.epochDay), key: keys[c.targetIndex], value: Double($0)) }
         }
-        if !writes.isEmpty { _ = try? await store.upsertMetricSeries(writes, deviceId: computedDeviceId) }
+        if !writes.isEmpty {
+            do { _ = try await store.upsertMetricSeries(writes, deviceId: computedDeviceId) } catch { ok = false }
+        }
         for c in changes where c.seconds == nil {
             let day = Baselines.isoDay(fromEpochDay: c.epochDay)
             for id in computedReadIds {
-                _ = try? await store.deleteMetricSeriesPoint(deviceId: id, day: day, key: keys[c.targetIndex])
+                do { _ = try await store.deleteMetricSeriesPoint(deviceId: id, day: day, key: keys[c.targetIndex]) }
+                catch { ok = false }
             }
         }
+        return ok
     }
 
     /// The stored daily prediction for target `targetIndex` across the computed ids, oldest first, over the

@@ -68,4 +68,47 @@ final class ManualSyncTests: XCTestCase {
         XCTAssertEqual(ManualSync.kickLine(started: [], waitingForStrap: true),
                        "Sync: manual — WHOOP sync request is waiting for the strap")
     }
+
+    func testOnlyAnIdleSyncStartsARound() {
+        XCTAssertEqual(ManualSync.admit(.idle, followUpQueued: false), .start)
+        XCTAssertEqual(ManualSync.admit(.awaitingJobs, followUpQueued: false), .covered)
+        XCTAssertEqual(ManualSync.admit(.awaitingJobs, followUpQueued: true), .covered)
+    }
+
+    func testRepeatedRequestsDuringARecomputeCoalesceIntoOneFollowUp() {
+        var queued = false
+        var followUps = 0
+        for _ in 0..<5 {
+            if ManualSync.admit(.recomputing, followUpQueued: queued) == .followUp {
+                queued = true
+                followUps += 1
+            }
+        }
+        XCTAssertEqual(followUps, 1)
+    }
+
+    func testAFoldedRequestSaysWhatWillHappen() {
+        XCTAssertNil(ManualSync.admissionLine(.start, phase: .idle))
+        XCTAssertEqual(ManualSync.admissionLine(.covered, phase: .awaitingJobs),
+                       "Sync: manual — already in flight; its recompute covers this request")
+        XCTAssertEqual(ManualSync.admissionLine(.followUp, phase: .recomputing),
+                       "Sync: manual — recompute running; one more round follows it")
+        XCTAssertEqual(ManualSync.admissionLine(.covered, phase: .recomputing),
+                       "Sync: manual — a follow-up round is already queued")
+    }
+
+    func testTheSpinnerGoesOnceTheRequestIsTaken() {
+        XCTAssertFalse(ManualSync.spinnerReleaseDue(requestTaken: true, roundFinished: false, elapsed: 0))
+        XCTAssertTrue(ManualSync.spinnerReleaseDue(requestTaken: true, roundFinished: false,
+                                                   elapsed: ManualSync.minSpinSeconds))
+    }
+
+    func testAnUntakenRequestHoldsTheSpinnerOnlyToTheBound() {
+        XCTAssertFalse(ManualSync.spinnerReleaseDue(requestTaken: false, roundFinished: false,
+                                                    elapsed: ManualSync.maxSpinSeconds - 0.1))
+        XCTAssertTrue(ManualSync.spinnerReleaseDue(requestTaken: false, roundFinished: false,
+                                                   elapsed: ManualSync.maxSpinSeconds))
+        XCTAssertTrue(ManualSync.spinnerReleaseDue(requestTaken: false, roundFinished: true, elapsed: 0))
+        XCTAssertLessThan(ManualSync.maxSpinSeconds, ManualSync.timeoutSeconds)
+    }
 }

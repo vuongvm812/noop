@@ -77,6 +77,8 @@ struct LiquidTodayView: View {
     @State private var stressReading: StressToday.Reading?
     /// The selected day's Body Battery, shared by the Key Metrics tile and the Your Cards row.
     @State private var bodyBattery: BodyBatteryLoader.Reading?
+    /// The tile's scrubbable line, formatted when the reading lands rather than on every body pass.
+    @State private var bodyBatterySpark: [(value: Double, label: String)] = []
     @State private var hrValues: [Double] = []     // hrBuckets since midnight → 5-min means
     /// Line identity for [hrValues], from the bucket timestamps this used to discard (#2082).
     ///
@@ -595,12 +597,12 @@ struct LiquidTodayView: View {
             refreshArmed = false
             refreshing = true
             Task {
-                // #334 (iOS twin of Android #426): a pull is a full manual sync, and the vessel stays up
-                // until the recompute behind it is published. `AppModel.shared` rather than an observed
-                // object, which would re-render Today on every heartbeat.
+                // #334 (iOS twin of Android #426): a pull is a full manual sync. The vessel goes once the
+                // request is taken; the recompute reloads Today through `refreshSeq` when it publishes.
+                // `AppModel.shared` rather than an observed object, which would re-render Today on every
+                // heartbeat.
                 AppModel.shared?.syncActiveDevice()
-                await AppModel.shared?.awaitManualSync()
-                await load()
+                await AppModel.shared?.awaitManualSyncRelease()
                 try? await Task.sleep(nanoseconds: 350_000_000)   // let the fill read as "done"
                 withAnimation(.easeOut(duration: 0.25)) { refreshing = false }
             }
@@ -703,11 +705,7 @@ struct LiquidTodayView: View {
                 // #93: Refresh rides the wordmark's row at the leading edge, Android's slot, so the
                 // wordmark stays centred and nothing moves when the control comes and goes.
                 .overlay(alignment: .leading) {
-                    LiquidRefreshButton {
-                        // The reload that follows the sync's recompute, as for pull-to-refresh.
-                        await repo.refresh()
-                        await load()
-                    }
+                    LiquidRefreshButton()
                 }
                 .padding(.top, 30)
                 .padding(.bottom, 10)
@@ -1548,7 +1546,7 @@ struct LiquidTodayView: View {
             ktile(String(localized: "Body Battery"), icon: keyMetricIcon(metric), intText(bodyBattery?.level), "",
                   StrandPalette.chargeColor, frac(bodyBattery?.level),
                   caption: bodyBattery?.isGarmin == true ? "Garmin" : nil,
-                  spark: bodyBattery?.points.map { (value: $0.level, label: StressSummaryCard.timeLabel($0.ts)) } ?? [],
+                  spark: bodyBatterySpark,
                   sparkFormat: { String(Int($0.rounded())) },
                   route: bodyBattery?.isGarmin == true ? nil : .metric(BodyBatteryLoader.endKey))
         case .calories:
@@ -2273,14 +2271,16 @@ struct LiquidTodayView: View {
               let start = WeeklyDigestLoader.dayStart(selectedDayKey, .current)
         else {
             bodyBattery = nil
+            bodyBatterySpark = []
             return
         }
         let requestedDay = selectedDayKey
         let reading = await BodyBatteryLoader.reading(
             repo: repo, profile: profile, dayStart: Date(timeIntervalSince1970: TimeInterval(start)))
         // A slower load for a day since swiped away must not land over the selected one.
-        guard !Task.isCancelled, selectedDayKey == requestedDay else { return }
+        guard !Task.isCancelled, selectedDayKey == requestedDay, bodyBattery != reading else { return }
         bodyBattery = reading
+        bodyBatterySpark = reading?.points.map { (value: $0.level, label: StressSummaryCard.timeLabel($0.ts)) } ?? []
     }
 
     /// #57: load the Stress tile's reading (today only, and only when the tile is shown) and the weight
@@ -2626,7 +2626,6 @@ private struct LiquidRefreshButton: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var live: LiveState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let reload: () async -> Void
 
     private var state: TodayRefreshState {
         let source = model.todayRefreshSource
@@ -2647,7 +2646,7 @@ private struct LiquidRefreshButton: View {
         // No Rescan disc beside the wordmark on Apple, so an away device reads as a greyed Refresh.
         return TodayRefreshControl.duringManualSync(
             TodayRefreshControl.resolve(source: source, link: link, rescanOffered: false),
-            pending: model.manualSyncPending)
+            pending: model.manualSyncSpinning)
     }
 
     var body: some View {
@@ -2655,10 +2654,6 @@ private struct LiquidRefreshButton: View {
         if state != .hidden {
             Button {
                 model.syncActiveDevice()
-                Task {
-                    await model.awaitManualSync()
-                    await reload()
-                }
             } label: {
                 icon(spinning: state == .syncing && !reduceMotion)
                     .font(.system(size: 14, weight: .bold))

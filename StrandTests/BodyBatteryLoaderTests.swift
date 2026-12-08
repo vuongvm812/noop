@@ -1,5 +1,6 @@
 import XCTest
 import Foundation
+import SQLite3
 import StrandAnalytics
 import WhoopProtocol
 import WhoopStore
@@ -14,8 +15,10 @@ final class BodyBatteryLoaderTests: XCTestCase {
     private let keys = [BodyBatteryLoader.chargedKey, BodyBatteryLoader.drainedKey,
                         BodyBatteryLoader.endKey, BodyBatteryLoader.rechargeKey]
 
-    override func setUp() async throws {
-        BodyBatteryLoader.resetForTest()
+    private var worker = BodyBatteryWorker(ledgerKey: "test.bodyBattery.\(UUID().uuidString)")
+
+    override func tearDown() async throws {
+        await worker.reset()
     }
 
     private func makeStore() async throws -> (WhoopStore, Repository) {
@@ -59,12 +62,13 @@ final class BodyBatteryLoaderTests: XCTestCase {
     }
 
     private func persist(_ days: [String], _ repo: Repository, _ store: WhoopStore) async {
-        await BodyBatteryLoader.persistDays(days, repo: repo, store: store, maxHR: 190)
+        await BodyBatteryLoader.persistDays(days, repo: repo, store: store, maxHR: 190, worker: worker)
     }
 
     private func reading(_ repo: Repository, daysAgo: Int) async -> BodyBatteryLoader.Reading? {
         await BodyBatteryLoader.reading(repo: repo, profile: ProfileStore(),
-                                        dayStart: Date(timeIntervalSince1970: TimeInterval(midnight(daysAgo: daysAgo))))
+                                        dayStart: Date(timeIntervalSince1970: TimeInterval(midnight(daysAgo: daysAgo))),
+                                        worker: worker)
     }
 
     func testPersistsTheFourKeysUnderTheComputedId() async throws {
@@ -110,7 +114,7 @@ final class BodyBatteryLoaderTests: XCTestCase {
         await persist([day], repo, store)
         let fromPass = try await stored(store, BodyBatteryLoader.endKey, day)
         XCTAssertTrue(repo.days.isEmpty)
-        BodyBatteryLoader.resetForTest()
+        await worker.reset()
         let fromToday = await reading(repo, daysAgo: 2)?.level
 
         XCTAssertEqual(try XCTUnwrap(fromToday), try XCTUnwrap(fromPass), accuracy: 1e-9)
@@ -204,5 +208,130 @@ final class BodyBatteryLoaderTests: XCTestCase {
         XCTAssertEqual(kept, 11)
         let charged = try await stored(store, BodyBatteryLoader.chargedKey, day)
         XCTAssertNil(charged)
+    }
+
+    private func counts() async -> (written: Int, scored: Int) {
+        (await worker.rowsWritten, await worker.daysScored)
+    }
+
+    private func figures(_ store: WhoopStore, _ day: String) async throws -> [Double?] {
+        var out: [Double?] = []
+        for k in keys { out.append(try await stored(store, k, day)) }
+        return out
+    }
+
+    private func seededDays() async throws -> (WhoopStore, Repository, [String]) {
+        let (store, repo) = try await makeStore()
+        let days = [key(daysAgo: 3), key(daysAgo: 2)]
+        for ago in [3, 2] { try await wear(store, daysAgo: ago, hours: 0..<20) }
+        try await store.upsertDailyMetrics(days.map { daily(day: $0, recovery: 66) }, deviceId: computed)
+        _ = try await store.upsertSleepSessions([night(daysAgo: 2, from: -3_600, to: 7 * 3_600)],
+                                                deviceId: computed)
+        return (store, repo, days)
+    }
+
+    func testAnUnchangedPassScoresAndWritesNothingBeforeAndAfterARelaunch() async throws {
+        let (store, repo, days) = try await seededDays()
+        await persist(days, repo, store)
+        let first = try await figures(store, days[1])
+        let before = await counts()
+
+        await persist(days, repo, store)
+        await worker.forgetMemos()
+        await persist(days, repo, store)
+
+        let after = await counts()
+        XCTAssertEqual(after.written, before.written)
+        XCTAssertEqual(after.scored, before.scored)
+        let kept = try await figures(store, days[1])
+        XCTAssertEqual(kept, first)
+
+        // A from-scratch computation reaches the same figures.
+        await worker.reset()
+        await persist(days, repo, store)
+        let again = await counts()
+        XCTAssertEqual(again.scored, after.scored + 2)
+        XCTAssertEqual(again.written, after.written)
+    }
+
+    func testAChangedOrMissingRowIsPutBackAfterARelaunch() async throws {
+        let (store, repo, days) = try await seededDays()
+        await persist(days, repo, store)
+        let first = try await figures(store, days[1])
+        _ = try await store.deleteMetricSeriesPoint(deviceId: computed, day: days[1], key: BodyBatteryLoader.endKey)
+        await worker.forgetMemos()
+
+        await persist(days, repo, store)
+
+        let repaired = try await figures(store, days[1])
+        XCTAssertEqual(repaired, first)
+    }
+
+    /// The worker's own reads give the engine what the repository's facades give it.
+    func testTheReadingEqualsTheEngineOverTheRepositoryReads() async throws {
+        let (store, repo) = try await makeStore()
+        try await wear(store, daysAgo: 2, hours: 0..<20)
+        let from = midnight(daysAgo: 2), end = midnight(daysAgo: 1)
+        let hr = await repo.hrSamples(from: from, to: end - 1, limit: 200_000)
+        let expected = BodyBatteryEngine.computeFromStreams(BodyBatteryEngine.Inputs(
+            dayStartTs: from, endTs: end, charge: nil, rest: nil, previousEnd: nil, hrvRatio: nil, sleeps: [],
+            hr: hr, gravity: [], restingHR: StrainScorer.defaultRestingHR, maxHR: Double(ProfileStore().hrMax)),
+            rr: [], tzOffsetSeconds: calendar.timeZone.secondsFromGMT(for: Date(timeIntervalSince1970: TimeInterval(from))))
+
+        let got = await reading(repo, daysAgo: 2)
+
+        XCTAssertEqual(got?.points, try XCTUnwrap(expected).points)
+        XCTAssertEqual(got?.level, expected?.endLevel)
+    }
+
+    func testAStrictUnionThrowsAFailedReadAndTheDefaultReadsItAsEmpty() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = try await WhoopStore(path: url.path)
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(url.path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        for table in ["hrSample", "rrInterval", "gravitySample"] {
+            XCTAssertEqual(sqlite3_exec(db, "DROP TABLE \(table)", nil, nil, nil), SQLITE_OK, table)
+        }
+
+        for ids in [[canonical], [canonical, "other"]] {
+            let hr = try await Repository.hrUnion(store: store, deviceId: canonical, ids: ids,
+                                                  from: 0, to: 1, limit: 1)
+            let rr = try await Repository.rrUnion(store: store, deviceId: canonical, ids: ids,
+                                                  from: 0, to: 1, limit: 1)
+            let gravity = try await Repository.gravityUnion(store: store, ids: ids, from: 0, to: 1, limit: 1)
+            XCTAssertTrue(hr.isEmpty && rr.isEmpty && gravity.isEmpty)
+            do {
+                _ = try await Repository.hrUnion(store: store, deviceId: canonical, ids: ids,
+                                                 from: 0, to: 1, limit: 1, strict: true)
+                XCTFail("hr")
+            } catch {}
+            do {
+                _ = try await Repository.rrUnion(store: store, deviceId: canonical, ids: ids,
+                                                 from: 0, to: 1, limit: 1, strict: true)
+                XCTFail("rr")
+            } catch {}
+            do {
+                _ = try await Repository.gravityUnion(store: store, ids: ids, from: 0, to: 1, limit: 1,
+                                                      strict: true)
+                XCTFail("gravity")
+            } catch {}
+        }
+    }
+
+    func testACancelledTaskReadsAndWritesNothing() async throws {
+        let (store, repo, days) = try await seededDays()
+        let before = await counts()
+        let task = Task { @MainActor in
+            withUnsafeCurrentTask { $0?.cancel() }
+            await persist(days, repo, store)
+            return await reading(repo, daysAgo: 2)
+        }
+        let got = await task.value
+        XCTAssertNil(got)
+        let after = await counts()
+        XCTAssertEqual(after.scored, before.scored)
+        XCTAssertEqual(after.written, before.written)
     }
 }

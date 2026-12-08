@@ -55,7 +55,7 @@ enum TodayRefreshControl {
         return source == .none ? .hidden : .unavailable
     }
 
-    /// A manual sync outlasts the device's own link: it ends when the recompute behind it is published.
+    /// A manual sync's own spinner (`ManualSync.spinnerReleaseDue`) shows whatever the device link says.
     static func duringManualSync(_ state: TodayRefreshState, pending: Bool) -> TodayRefreshState {
         pending && state != .hidden ? .syncing : state
     }

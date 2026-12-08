@@ -112,11 +112,11 @@ struct GarminWatchPanel: View {
                         .font(StrandFont.footnote)
                         .foregroundStyle(StrandPalette.textTertiary)
                 }
-                NoopButton(model.manualSyncPending ? "Syncing…" : "Sync now",
+                NoopButton(model.manualSyncSpinning ? "Syncing…" : "Sync now",
                            systemImage: "arrow.triangle.2.circlepath", kind: .secondary) {
                     model.syncActiveDevice()
                 }
-                .disabled(model.manualSyncPending
+                .disabled(model.manualSyncSpinning
                           || !GarminWatchFacts.canSyncNow(phase: source.linkPhase, syncing: source.syncing))
 
                 Divider().overlay(StrandPalette.hairline)

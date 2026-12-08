@@ -151,12 +151,12 @@ private struct SyncStatusSection: View {
 
                     // The unified NOOP button keeps the label centred at controlHeight like every
                     // other primary control.
-                    NoopButton(live.backfilling || model.manualSyncPending ? "Syncing…" : "Sync now",
+                    NoopButton(live.backfilling || model.manualSyncSpinning ? "Syncing…" : "Sync now",
                                systemImage: "arrow.triangle.2.circlepath",
                                kind: .secondary, fullWidth: true) {
                         model.syncActiveDevice()
                     }
-                    .disabled(!canSync || model.manualSyncPending)
+                    .disabled(!canSync || model.manualSyncSpinning)
                     .accessibilityLabel("Sync now")
                     .accessibilityHint(canSync
                         ? "Pulls your strap's stored history immediately, without waiting for the next automatic sync."

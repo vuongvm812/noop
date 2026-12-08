@@ -40,6 +40,50 @@ enum ManualSync {
         case timedOut
     }
 
+    /// Where the running manual sync is when another one is asked for.
+    enum Phase: Equatable { case idle, awaitingJobs, recomputing }
+
+    /// What a request for a Sync is given.
+    enum Admission: Equatable {
+        /// Nothing was in flight: a new round starts.
+        case start
+        /// The round in flight, or the follow-up already queued, answers this request.
+        case covered
+        /// The recompute is already reading the store, so one more round follows it.
+        case followUp
+    }
+
+    static func admit(_ phase: Phase, followUpQueued: Bool) -> Admission {
+        switch phase {
+        case .idle: return .start
+        case .awaitingJobs: return .covered
+        case .recomputing: return followUpQueued ? .covered : .followUp
+        }
+    }
+
+    /// The strap-log line for a request that started no round.
+    static func admissionLine(_ admission: Admission, phase: Phase) -> String? {
+        switch admission {
+        case .start: return nil
+        case .followUp: return "Sync: manual — recompute running; one more round follows it"
+        case .covered:
+            return phase == .awaitingJobs
+                ? "Sync: manual — already in flight; its recompute covers this request"
+                : "Sync: manual — a follow-up round is already queued"
+        }
+    }
+
+    /// The least a spinner shows once its request is taken, and the longest it waits for that.
+    static let minSpinSeconds: TimeInterval = 1
+    static let maxSpinSeconds: TimeInterval = 5
+
+    /// Whether the pull or Refresh spinner may go. The recompute carries on behind it and publishes by
+    /// itself. `requestTaken`: the device's sync was seen to start or to be running, or a request folded
+    /// into a round in flight had no device to ask.
+    static func spinnerReleaseDue(requestTaken: Bool, roundFinished: Bool, elapsed: TimeInterval) -> Bool {
+        roundFinished || elapsed >= maxSpinSeconds || (requestTaken && elapsed >= minSpinSeconds)
+    }
+
     /// How long every job must stay idle before it counts as finished. An offload that auto-continues drops
     /// `backfilling` between passes, and a Garmin or Oura request takes a moment to report itself busy.
     static let quietSeconds: TimeInterval = 3

@@ -1564,17 +1564,23 @@ final class AppModel: ObservableObject {
 
     // MARK: - Manual sync
 
-    /// True from a user's Sync until the recompute it owes has been published.
-    @Published private(set) var manualSyncPending = false
+    /// True while the Sync spinner is up, a much shorter span (`ManualSync.spinnerReleaseDue`).
+    @Published private(set) var manualSyncSpinning = false
     private var manualSyncTask: Task<Void, Never>?
-    /// A Sync pressed while a recompute was already running owes another round.
-    private var manualSyncRequested = false
-    private var manualSyncAwaitingJobs = false
+    private var manualSyncPhase = ManualSync.Phase.idle
+    /// A Sync pressed while the recompute was already running owes one more round.
+    private var manualSyncFollowUp = false
+    /// Whether a device sync was seen to start, or to be running, in the round in flight.
+    private var manualSyncDeviceTaken = false
+    /// The newest request has all the spinner waits for. False when its device ask did not start.
+    private var manualSyncRequestTaken = false
+    private var manualSyncRequestedAt = Date()
+    private var manualSyncSpinTask: Task<Void, Never>?
     /// While a manual sync is still waiting on its jobs, the post-offload refreshes stand down: the forced
     /// recompute that follows covers them. Not in the background, where the process may be suspended before
     /// that recompute, so the ordinary path has to run and record its re-score debt.
     private var manualRecomputeCoversRefresh: Bool {
-        manualSyncAwaitingJobs && !RescoreBackgroundScheduler.isBackgrounded
+        manualSyncPhase == .awaitingJobs && !RescoreBackgroundScheduler.isBackgrounded
     }
     private var manualSyncImportsRunning = 0
     /// The 30-minute analysis backstop counts from here; a manual recompute moves it.
@@ -1591,8 +1597,49 @@ final class AppModel: ObservableObject {
     /// Garmin watch and (iOS) Apple Health, then recompute every metric once they have gone quiet, however
     /// they ended. Each device is gated on its own link, so a tap that races a disconnect still recomputes.
     /// Oura has no history request to make, so a ring is reconnected instead (#2305's console action).
+    /// A request made while a round is in flight does not start another (`ManualSync.admit`); it asks only
+    /// the active device again, unless the round still waiting on its jobs already has that sync.
     /// Kotlin twin of the device kick only: `AppViewModel.syncActiveDevice`.
     func syncActiveDevice() {
+        let admission = ManualSync.admit(manualSyncPhase, followUpQueued: manualSyncFollowUp)
+        if let line = ManualSync.admissionLine(admission, phase: manualSyncPhase) {
+            live.append(log: line)
+        }
+        switch admission {
+        case .start:
+            startManualSyncRound()
+            manualSyncRequestTaken = manualSyncDeviceTaken
+            manualSyncTask = Task { @MainActor [weak self] in
+                while let self {
+                    await self.awaitManualSyncJobs()
+                    self.manualSyncPhase = .recomputing
+                    await self.runManualRecompute()
+                    guard self.manualSyncFollowUp else { break }
+                    self.manualSyncFollowUp = false
+                    self.startManualSyncRound()
+                }
+                self?.manualSyncPhase = .idle
+                self?.manualSyncTask = nil
+            }
+        case .followUp, .covered:
+            if admission == .followUp { manualSyncFollowUp = true }
+            manualSyncRequestTaken = askDeviceAgain()
+        }
+        spinUntilReleased()
+    }
+
+    /// The device half of a request that started no round; the imports are left alone. False only when the
+    /// device was asked and did not start.
+    private func askDeviceAgain() -> Bool {
+        if manualSyncPhase == .awaitingJobs, manualSyncDeviceTaken { return true }
+        let source = todayRefreshSource
+        guard source != .none, source != .huawei else { return true }
+        guard startManualSyncJob(.device(source)) != .notStarted else { return false }
+        if manualSyncPhase == .awaitingJobs { manualSyncDeviceTaken = true }
+        return true
+    }
+
+    private func startManualSyncRound() {
         #if os(iOS)
         let canImportHealth = appleHealthImport != nil && appleHealthImportAvailable?() == true
         #else
@@ -1602,31 +1649,49 @@ final class AppModel: ObservableObject {
                                    hasInactiveGarminWatch: sourceCoordinator?.inactiveGarminWatch != nil,
                                    canImportAppleHealth: canImportHealth,
                                    canPullGarminCloud: garminCloudSync.isSignedIn)
-        manualSyncPending = true
-        manualSyncRequested = true
-        manualSyncAwaitingJobs = true
+        manualSyncPhase = .awaitingJobs
+        manualSyncDeviceTaken = false
         var started: [ManualSync.Job] = []
         var alreadyRunning: [ManualSync.Job] = []
         for job in jobs {
-            switch startManualSyncJob(job) {
+            let outcome = startManualSyncJob(job)
+            switch outcome {
             case .kicked: started.append(job)
             case .alreadyRunning: alreadyRunning.append(job)
             case .notStarted: break
             }
+            if case .device = job, outcome != .notStarted { manualSyncDeviceTaken = true }
         }
         let waitingForStrap = jobs.contains(.device(.whoop)) && !live.backfilling && ble.hasPendingManualSync
         live.append(log: ManualSync.kickLine(started: started, alreadyRunning: alreadyRunning,
                                              waitingForStrap: waitingForStrap))
-        guard manualSyncTask == nil else { return }
-        manualSyncTask = Task { @MainActor [weak self] in
-            while let self, self.manualSyncRequested {
-                await self.awaitManualSyncJobs()
-                self.manualSyncRequested = false
-                self.manualSyncAwaitingJobs = false
-                await self.runManualRecompute()
+    }
+
+    private func spinUntilReleased() {
+        manualSyncRequestedAt = Date()
+        manualSyncSpinning = true
+        manualSyncSpinTask?.cancel()
+        manualSyncSpinTask = Task { @MainActor [weak self] in
+            while let self, !Task.isCancelled {
+                if ManualSync.spinnerReleaseDue(
+                    requestTaken: self.manualSyncRequestTaken,
+                    roundFinished: self.manualSyncTask == nil,
+                    elapsed: Date().timeIntervalSince(self.manualSyncRequestedAt)) {
+                    self.manualSyncSpinning = false
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 100_000_000)
             }
-            self?.manualSyncPending = false
-            self?.manualSyncTask = nil
+        }
+    }
+
+    /// Returns once the spinner of the latest manual sync may go.
+    func awaitManualSyncRelease() async {
+        var task = manualSyncSpinTask
+        while let current = task {
+            await current.value
+            // A newer request replaced the one being waited on.
+            task = manualSyncSpinTask == current ? nil : manualSyncSpinTask
         }
     }
 
@@ -1678,7 +1743,7 @@ final class AppModel: ObservableObject {
                 guard let self else { return }
                 self.manualSyncImportsRunning -= 1
                 // A pull that outlasted the wait stored rows the manual recompute did not see.
-                if summary?.storedAnything == true, !self.manualSyncAwaitingJobs { await self.rescoreGarminCloud() }
+                if summary?.storedAnything == true, self.manualSyncPhase != .awaitingJobs { await self.rescoreGarminCloud() }
             }
             return running ? .alreadyRunning : .kicked
         }
@@ -1709,11 +1774,12 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// The forced full recompute a manual sync ends in. Never gated on the raw-data fingerprint, and in the
-    /// foreground never deferred; a Sync that ends in the background keeps the #1538 deferral.
+    /// The forced recompute a manual sync ends in. Never gated on the raw-data fingerprint, so imports and
+    /// edits are picked up; the pass's per-day cache skips the nights whose raw streams did not move. In the
+    /// foreground never deferred; a Sync that ends in the background keeps the #1538 deferral. The screens
+    /// reload once, at `publishManualRecompute`.
     private func runManualRecompute() async {
         let start = DispatchTime.now().uptimeNanoseconds
-        await repo.refresh(days: 120)
         // `analyzeRecent` only queues behind a running pass, so wait for it, or this round would report
         // itself done before its own scores exist.
         var waited = 0
@@ -1725,18 +1791,17 @@ final class AppModel: ObservableObject {
         await RescoreBackgroundScheduler.run(passInProgress: intelligence.computing,
                                              log: { [live] line in live.append(log: line) }) {
             let queued = intelligence.computing
-            await intelligence.analyzeRecent(force: true, skipIfUnchanged: false, triggerLabel: "manual")
+            await intelligence.analyzeRecent(force: true, skipIfUnchanged: false, triggerLabel: "manual",
+                                             publishes: false)
             scored = !queued
         }
         // The pass covers Fitness Age; without one, refresh it from the stored history alone.
         if !scored { _ = await intelligence.recomputeFitnessAgeOnly() }
-        await refreshV5Signals()
         _ = await repo.racePredictions(persistHistory: true)
         StressDayCurve.invalidate()
         backstopAnchor = Date()
-        // The 120-day refresh above leaves `repo.days` cut short unless the pass reloaded it itself.
-        await repo.refresh()
-        repo.publishManualRecompute()
+        await repo.publishManualRecompute()
+        await refreshV5Signals()
         let ms = (DispatchTime.now().uptimeNanoseconds &- start) / 1_000_000
         live.append(log: scored
                     ? "Sync: manual recompute done in \(ms) ms"
