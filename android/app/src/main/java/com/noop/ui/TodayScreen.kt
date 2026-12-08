@@ -534,6 +534,7 @@ fun TodayScreen(
     var showMetricsEditor by remember { mutableStateOf(false) }
     // #57: the one-time Stress card → tile / VO₂max migration, BEFORE the layouts below are read.
     remember { KeyMetricPrefs.runMigrations(context) }
+    remember { SkinTempLayoutMigration.run(context) }
     var enabledKeyMetrics by remember { mutableStateOf(KeyMetricPrefs.enabled(context)) }
     // Detailed Key-Metrics tiles (squarer + trend graph), set from the same editor, plus the chosen
     // trend window (1 week / 2 weeks / 1 month) the detailed graphs cover.

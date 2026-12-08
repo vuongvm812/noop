@@ -1524,11 +1524,14 @@ private struct FeatureFlagProbeSheets: ViewModifier {
 /// the start flow: `SELECT_WRIST` writes strap state that survives a disconnect. The right/left mapping
 /// is no longer a guess (right=1/left=2, from the official parser and the firmware constructor), but a
 /// persistent write NOOP has not verified on its own hardware still costs a deliberate extra tap.
-private struct EcgProbeSheets: ViewModifier {
+struct EcgProbeSheets: ViewModifier {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var live: LiveState
     @Binding var target: PairedDevice?
     @Binding var wristTarget: PairedDevice?
+    /// False for a host that has not started a probe itself, so the shared result is not presented from
+    /// two places at once.
+    var presentsResult = true
 
     func body(content: Content) -> some View {
         content
@@ -1555,7 +1558,7 @@ private struct EcgProbeSheets: ViewModifier {
                 EcgWristSheet(onPick: { wrist in model.ecgSelectWrist(wrist); wristTarget = nil },
                               onCancel: { wristTarget = nil })
             }
-            .sheet(isPresented: Binding(get: { live.ecgProbe != nil },
+            .sheet(isPresented: Binding(get: { presentsResult && live.ecgProbe != nil },
                                         set: { if !$0 { model.clearEcgProbe() } })) {
                 EcgProbeResultView(text: live.ecgProbe ?? "",
                                    onClose: { model.clearEcgProbe() })

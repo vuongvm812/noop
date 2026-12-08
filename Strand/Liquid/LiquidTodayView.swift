@@ -484,6 +484,7 @@ struct LiquidTodayView: View {
         .task(id: "\(repo.refreshSeq)-\(selectedDayOffset)-\(repo.hydrationSeq)-\(hydrationEnabled)-\(dayCycleModeRaw)") {
             DashboardCardPrefs.migrateLegacyStepsAverage()
             KeyMetricPrefs.runMigrations()   // #57: Stress card → tile, VO₂max joins
+            SkinTempEcgLayoutMigration.run()
             await load()
         }
         // #57: the Weight tile re-reads on a diary write (weightLogSeq), the Stress tile on a refresh.
@@ -1111,9 +1112,9 @@ struct LiquidTodayView: View {
                      value: spo2.map { String(format: "%.0f%%", locale: AppLanguage.activeLocale, $0) } ?? "—",
                      tint: StrandPalette.metricCyan, frac: fracOver(spo2, 100))
         case .skinTemp:
-            // Skin temp has NO Key Metrics tile to mirror (KeyMetric has no skinTemp case), so this uses
-            // the classic card's extracted resolver instead — the same one TodayView calls, which is why
-            // it is a static: the formatting decision is testable without a live view.
+            // Same `skinTempLeadReading` + resolver as the Key Metrics Skin Temp tile and the classic card,
+            // so the three cannot disagree; the resolver is a static so the formatting is testable
+            // without a live view.
             //
             // frac stays nil deliberately. A signed deviation has no natural 0–100 fill, and a ring drawn
             // from one would imply a magnitude the number does not carry.
@@ -1153,6 +1154,8 @@ struct LiquidTodayView: View {
             // leaving Today.
             cardAction(title: card.title, sub: card.subtitle, value: "",
                        tint: StrandPalette.accent, frac: 0.5) { showCoachLauncher = true }
+        case .ecg:
+            EcgHomeCard(surfaceOpacity: cardOpacity)
         }
     }
 

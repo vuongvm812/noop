@@ -17,6 +17,12 @@ import WhoopProtocol
 /// Settings — profile (powers zones / calories / recovery), strap connection, and about.
 /// Grouped cards on surface.raised with a two-column form feel.
 struct SettingsView: View {
+    /// Set by the Today Rhythm & ECG card: open on the Experimental ECG opt-in.
+    var focusEcgOptIn = false
+    static let ecgOptInAnchor = "settings.ecgOptIn"
+
+    @AppStorage(PuffinExperiment.ecgKey) private var ecgOptIn = false
+
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var live: LiveState
     @EnvironmentObject var profile: ProfileStore
@@ -253,6 +259,19 @@ struct SettingsView: View {
     @AppStorage(SettingsDisclosureDefaults.advancedOpenKey) private var advancedOpen = SettingsDisclosureDefaults.advancedOpenDefault
 
     var body: some View {
+        ScrollViewReader { proxy in
+            settingsBody
+                .task {
+                    guard focusEcgOptIn else { return }
+                    advancedOpen = true
+                    // The disclosure's content has to be laid out before it can be scrolled to.
+                    try? await Task.sleep(nanoseconds: 400_000_000)
+                    withAnimation { proxy.scrollTo(Self.ecgOptInAnchor, anchor: .center) }
+                }
+        }
+    }
+
+    private var settingsBody: some View {
         ScreenScaffold(title: "Settings",
                        subtitle: "Your numbers, your strap, and how NOOP works. All on \(Platform.deviceNounPhrase).",
                        // The day-of-sky liquid backdrop, matching Today / Health / Sleep / Trends / Devices:
@@ -1871,8 +1890,33 @@ struct SettingsView: View {
         // a second copy; the persisted keys and reversible disable actions remain unchanged there.
         if showFiveMGControls || model.repo.activeDeviceIsOura { spo2CandidateCard }
         if model.repo.activeDeviceIsOura { ouraAllDayLiveHRCard }   // item 27
+        if focusEcgOptIn || ecgOptIn || model.isWhoop5MG { ecgOptInCard.id(Self.ecgOptInAnchor) }
         sleepStagingCard
         rawSensorDiagnosticsCard
+    }
+
+    /// The Experimental ECG opt-in (`PuffinExperiment.ecgKey`, default OFF). Turning it on sends nothing;
+    /// a capture still needs a WHOOP MG, Test Centre → Connection and its own confirmation.
+    private var ecgOptInCard: some View {
+        SettingsSection(
+            icon: "waveform.path.ecg",
+            title: "Experimental · WHOOP MG ECG",
+            blurb: "Unlocks the experimental ECG capture probe on a WHOOP MG. Not a medical device, not an ECG test and not a diagnosis."
+        ) {
+            VStack(alignment: .leading, spacing: NoopMetrics.rowSpacing) {
+                Toggle(isOn: $ecgOptIn) {
+                    Text("MG ECG capture (experimental)")
+                        .font(StrandFont.subhead)
+                        .foregroundStyle(StrandPalette.textPrimary)
+                }
+                .toggleStyle(.switch)
+                .tint(StrandPalette.accent)
+                Text("Capture also needs Test Centre, Connection turned on, and asks for confirmation every time.")
+                    .font(StrandFont.caption)
+                    .foregroundStyle(StrandPalette.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 
     /// Opt-in liquid Today redesign (default ON in this build). Off falls back to the

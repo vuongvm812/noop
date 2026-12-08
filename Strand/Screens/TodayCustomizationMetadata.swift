@@ -90,6 +90,7 @@ extension DashboardCard {
         case .sleep: return StrandPalette.restColor
         case .coupled: return StrandPalette.chargeColor
         case .coach: return StrandPalette.accent
+        case .ecg: return StrandPalette.restColor
         }
     }
 }

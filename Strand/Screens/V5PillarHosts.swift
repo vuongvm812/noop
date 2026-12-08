@@ -63,31 +63,77 @@ struct RhythmHost: View {
     @State private var emptyReason: RhythmEmptyState = .gatheringData
     @State private var loaded = false
 
-    private var consentGiven: Bool { enabled && RhythmConsent.isAccepted(acceptedVersion) }
+    private var consentGiven: Bool { RhythmConsent.isGiven(enabled: enabled, acceptedVersion: acceptedVersion) }
 
     var body: some View {
         RhythmView(night: night, windows: windows, emptyReason: emptyReason, onClose: onClose)
             // Only compute once consent is given (the view shows the gate otherwise) AND on fresh data.
             .task(id: "\(consentGiven)|\(repo.refreshSeq)") {
                 guard consentGiven, !loaded else { return }
-                await load()
+                if let result = await RhythmNight.load(repo) {
+                    windows = result.windows
+                    night = result.summary
+                    emptyReason = result.emptyReason
+                }
                 loaded = true
             }
+    }
+}
+
+/// The most recent banked night screened for rhythm. The Rhythm screen and the Today Rhythm card both
+/// read through this, so the two cannot describe the same night differently.
+struct RhythmNight {
+    let endTs: Int
+    let windows: [RhythmScreener.WindowResult]
+    let summary: RhythmScreener.NightRhythmSummary
+    let emptyReason: RhythmEmptyState
+
+    /// The last screened night, so an unchanged night is not re-read on every refresh or re-appear.
+    @MainActor private static var cached: (key: String, night: RhythmNight)?
+
+    /// The night's bounds plus a row-free fingerprint of its raw rows under every id the reads union, so a
+    /// late backfill or a strap switch misses the cache. Nil (never cache) when it cannot be computed.
+    @MainActor
+    private static func cacheKey(_ repo: Repository, from lo: Int, to hi: Int) async -> String? {
+        guard let store = await repo.storeHandle(),
+              let paired = try? DeviceRegistryStore(dbQueue: store.registryWriter).all() else { return nil }
+        let ids = Repository.rawWhoopSourceIds(
+            activeDeviceId: repo.deviceId,
+            registeredWhoopIds: paired.filter { $0.brand.caseInsensitiveCompare("WHOOP") == .orderedSame }.map(\.id))
+        var key = "\(lo)|\(hi)"
+        for id in ids {
+            guard let rows = try? await store.dayStreamFingerprint(deviceId: id, from: lo, to: hi) else { return nil }
+            key += "|\(id)=\(rows)"
+        }
+        return key
     }
 
     /// Read the most recent banked sleep session, pull its R-R + gravity, split into ~5-minute windows,
     /// gate each on stillness + resting rate, and screen it. Descriptive stats only — never a verdict.
-    private func load() async {
-        guard let lastSleep = (await repo.allSleepSessions(days: 14)).last else { return }
+    /// Nil when there is no session or no R-R. Callers check consent first.
+    @MainActor
+    static func load(_ repo: Repository) async -> RhythmNight? {
+        guard let lastSleep = (await repo.allSleepSessions(days: 14)).last else { return nil }
         let lo = lastSleep.effectiveStartTs
         let hi = lastSleep.endTs
-        guard hi > lo else { return }
+        guard hi > lo else { return nil }
+        // Taken before the reads: rows landing mid-read leave a stale key, which only costs a re-read.
+        let key = await cacheKey(repo, from: lo, to: hi)
+        if let key, let cached, cached.key == key { return cached.night }
         // The selected night can belong to a previous/archived strap. Resolve the same all-WHOOP worn
         // timeline used by Sleep rather than pinning its raw physiology to whichever strap is active now.
         let rrRows = await repo.rrIntervals(from: lo, to: hi, limit: 200_000)
-        guard !rrRows.isEmpty else { return }
+        guard !rrRows.isEmpty else { return nil }
         let grav = await repo.gravitySamplesUnion(from: lo, to: hi, limit: 200_000)
+        let night = await Task.detached(priority: .userInitiated) {
+            screen(from: lo, to: hi, rr: rrRows, gravity: grav)
+        }.value
+        if let key { cached = (key, night) }
+        return night
+    }
 
+    private static func screen(from lo: Int, to hi: Int,
+                               rr rrRows: [RRInterval], gravity grav: [GravitySample]) -> RhythmNight {
         // Window the night into 5-minute slices; a slice is "still" when its gravity variance is small.
         let windowSec = 5 * 60
         var results: [RhythmScreener.WindowResult] = []
@@ -97,22 +143,22 @@ struct RhythmHost: View {
             let wRR = rrRows.filter { $0.ts >= t && $0.ts < wEnd }
             if wRR.count >= RhythmScreener.windowMinBeats {
                 let wGrav = grav.filter { $0.ts >= t && $0.ts < wEnd }
-                let still = Self.isStill(wGrav)
+                let still = isStill(wGrav)
                 let input = RhythmScreener.WindowInput(rr: wRR, motionStill: still)
                 results.append(RhythmScreener.screenWindow(input))
             }
             t = wEnd
         }
-        windows = results
-        night = RhythmScreener.summarizeNight(results)
         // #1360: diagnose an empty night honestly. `hadMotionSignal` = the strap wrote ANY gravity sample
         // (a ring writes none, #804); `beatsAreBanked` is measured over the whole night's stored R-R from
         // the record timestamps (never the interval values), so it also detects the banked-capture class.
-        emptyReason = RhythmScreener.classifyEmptyState(
+        let reason = RhythmScreener.classifyEmptyState(
             windows: results,
             hadMotionSignal: !grav.isEmpty,
             beatsAreBanked: RhythmScreener.nightBeatsAreBanked(
                 rrMs: rrRows.map { Double($0.rrMs) }, tsSec: rrRows.map { $0.ts }))
+        return RhythmNight(endTs: hi, windows: results,
+                           summary: RhythmScreener.summarizeNight(results), emptyReason: reason)
     }
 
     /// A window is "still" when its accelerometer magnitude varies little (a resting wrist). A coarse,

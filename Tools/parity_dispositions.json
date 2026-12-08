@@ -1981,6 +1981,14 @@
       "rationale": "The daily Fitness Age / Vitality gate length; its Swift twin IntelligenceEngine.fitnessGateDays lives in the excluded Strand app-layer IntelligenceEngine, which the ledger does not scan.",
       "twin_path": "Strand/Data/IntelligenceEngine.swift",
       "type": "out_of_scope_twin"
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/Reads.swift::lastEcgCapture/2#1",
+      "identity_sha256": "502adb5dc16f8a945fa2913023f4cd46716c6d0d2ed8c66aae23547979c9ed79",
+      "platform": "swift",
+      "rationale": "Reads the start, end and record count of the newest banked ECG reading for the Apple-only Home ECG card. Android has no ECG app layer to show it, so there is no Kotlin reader to mirror; the stored data is unchanged."
     }
   ]
 }

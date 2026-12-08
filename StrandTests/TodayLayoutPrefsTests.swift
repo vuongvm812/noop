@@ -159,7 +159,7 @@ final class TodayLayoutPrefsTests: XCTestCase {
                        "charge,hrv,vo2max")
         XCTAssertNil(KeyMetricPrefs.migratedForStressVo2(keyMetricsRaw: "vo2max,stress", hiddenSectionsRaw: ""))
         XCTAssertNil(KeyMetricPrefs.migratedForStressVo2(keyMetricsRaw: "bogus", hiddenSectionsRaw: ""))
-        XCTAssertEqual(KeyMetric.defaultOrder.suffix(2), [.stress, .vo2max])
+        XCTAssertEqual(KeyMetric.defaultOrder.suffix(3), [.stress, .vo2max, .skinTemp])
         XCTAssertEqual(KeyMetric.stress.rawValue, "stress")
         XCTAssertEqual(KeyMetric.vo2max.rawValue, "vo2max")
     }

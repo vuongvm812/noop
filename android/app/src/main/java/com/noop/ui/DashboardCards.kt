@@ -81,11 +81,12 @@ enum class DashboardCard(
 
         /**
          * The default set when the user hasn't customised the dashboard: the original Stress / Fitness age /
-         * Vitality trio plus HRV + Resting HR (per the task's "sensible default"). Cards with no value yet
-         * simply render a dash, so the default set is safe on a fresh install. Mirrors iOS defaultSelection.
+         * Vitality trio plus HRV + Resting HR (per the task's "sensible default"), then Skin Temp. Cards
+         * with no value yet simply render a dash, so the default set is safe on a fresh install. Mirrors
+         * iOS defaultSelection, minus the Apple-only `ecg` card (Android has no ECG app layer).
          */
         val defaultSelection: List<DashboardCard> = listOf(
-            STRESS, FITNESS_AGE, VITALITY, HRV, RESTING_HR,
+            STRESS, FITNESS_AGE, VITALITY, HRV, RESTING_HR, SKIN_TEMP,
         )
 
         /** Canonical order used to list the disabled remainder in the editor (matches iOS allCases order). */

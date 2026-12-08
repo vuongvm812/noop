@@ -45,6 +45,11 @@ enum DashboardCard: String, CaseIterable, Identifiable {
     /// row for one. Opening the sheet makes NO provider request — see `CoachLauncherSheet`.
     case coach
 
+    /// Last night's experimental rhythm picture plus the MG-only ECG capture entry. Rendered by
+    /// `EcgHomeCard`, not as a value row. Apple-only: Android has no ECG app layer, and its decoder drops
+    /// the unknown id.
+    case ecg
+
     var id: String { rawValue }
 
     /// The card's display label (the UPPERCASE WHOOP metric-row label is derived from this). Localized via
@@ -68,6 +73,7 @@ enum DashboardCard: String, CaseIterable, Identifiable {
         case .hydration:   return String(localized: "Hydration")
         case .coupled:     return String(localized: "Coupled view")
         case .coach:       return String(localized: "Coach")
+        case .ecg:         return String(localized: "Rhythm & ECG")
         }
     }
 
@@ -93,6 +99,7 @@ enum DashboardCard: String, CaseIterable, Identifiable {
         // Reuses the Coach screen's own subtitle, so the card and the screen describe the feature
         // identically and no new copy needs translating into ten locales.
         case .coach:       return String(localized: "Ask about your charge, effort, rest and workouts, grounded in your own numbers.")
+        case .ecg:         return String(localized: "Beat-to-beat picture and ECG capture")
         }
     }
 
@@ -114,6 +121,7 @@ enum DashboardCard: String, CaseIterable, Identifiable {
         case .hydration:   return "waterbottle.fill"
         case .coupled:     return "circle.hexagongrid.fill"
         case .coach:       return "bubble.left.and.text.bubble.right.fill"
+        case .ecg:         return "waveform.path.ecg"
         }
     }
 
@@ -135,14 +143,16 @@ enum DashboardCard: String, CaseIterable, Identifiable {
         case .hydration:   return ""    // value bakes in "<total> / <goal> L" itself
         case .coupled:     return ""    // a tap-through row, no value, so no unit
         case .coach:       return ""    // likewise: a launcher row, no metric of its own
+        case .ecg:         return ""    // a composite card, no single number
         }
     }
 
     /// The default set when the user hasn't customised the dashboard: the original Stress / Fitness age /
-    /// Vitality trio plus HRV + Resting HR (per the task's "sensible default"). Cards with no value yet
-    /// simply render "—", so the default set is safe on a fresh install.
+    /// Vitality trio plus HRV + Resting HR (per the task's "sensible default"), then Skin Temp and the
+    /// Rhythm & ECG card. Cards with no value yet simply render "—", so the default set is safe on a
+    /// fresh install.
     static let defaultSelection: [DashboardCard] = [
-        .stress, .fitnessAge, .vitality, .hrv, .restingHr,
+        .stress, .fitnessAge, .vitality, .hrv, .restingHr, .skinTemp, .ecg,
     ]
 
     /// Canonical order used to list the disabled remainder in the editor.
