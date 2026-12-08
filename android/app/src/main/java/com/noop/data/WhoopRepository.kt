@@ -572,6 +572,19 @@ class WhoopRepository(
         return best.map { it.toDouble() }
     }
 
+    /**
+     * Store the ECG HRV result on one capture. False when the row is gone or no longer holds the
+     * [recordCount] records the result was computed from. Swift twin: `WhoopStore.saveEcgHrv`.
+     */
+    override suspend fun saveEcgHrv(
+        deviceId: String,
+        startTs: Long,
+        recordCount: Int,
+        rmssd: Double,
+        sdnn: Double,
+        beats: Int,
+    ): Boolean = dao.updateEcgHrv(deviceId, startTs, recordCount, rmssd, sdnn, beats) > 0
+
     override suspend fun saveDerivedEcgCapture(
         fresh: EcgCaptureEntity,
         replacingStartTs: List<Long>,

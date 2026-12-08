@@ -1107,6 +1107,8 @@ public final class BLEManager: NSObject, ObservableObject {
     /// Whether this run already pushed its deadline out on a terminal frame. Once only, or a terminal
     /// stream would postpone the verdict forever.
     private var ecgProbeTerminalExtended = false
+    /// The run in progress belongs to a caller that does not present the probe result.
+    private var ecgProbeSilent = false
     /// How many TERMINAL candidate lines this run has kept, against the reserve the cap holds back.
     private var ecgProbeTerminalLinesKept = 0
     private var clockRequested = false
@@ -4512,6 +4514,7 @@ public final class BLEManager: NSObject, ObservableObject {
     /// Re-sending with the other wrist remains the whole remedy if a strap disagrees.
     public func ecgSelectWrist(_ wrist: Whoop5Ecg.WristSelection) {
         guard ecgGatesAllow() else { return }
+        ecgProbeSilent = false
         beginEcgProbeRun(clearingSteps: true)
         log("ECG probe: SELECT_WRIST=\(wrist.token) (raw \(wrist.rawValue)) — PERSISTENT strap write")
         sendEcgCommand(.selectWrist, arg: wrist.rawValue)
@@ -4524,9 +4527,14 @@ public final class BLEManager: NSObject, ObservableObject {
     /// own). START is `20` then `124 = start` — opcode 20 belongs to START, immediately ahead of the
     /// generation command, and it is sent on EVERY run rather than only when an offload happens to be
     /// draining.
-    public func ecgStartCapture() {
-        guard ecgGatesAllow() else { return }
+    ///
+    /// `reportsResult: false` keeps the shared probe sheet closed for a caller with its own screen; the
+    /// report still goes to the strap log. False when the gates refused and nothing was sent.
+    @discardableResult
+    public func ecgStartCapture(reportsResult: Bool = true) -> Bool {
+        guard ecgGatesAllow() else { return false }
         ecgMayBeRunning = true      // latched BEFORE the sends, so a mid-sequence drop still leaves Stop offered
+        ecgProbeSilent = !reportsResult
         beginEcgProbeRun(clearingSteps: true)
         ecgLive.start()
         log("ECG probe: starting the ECG turn-on sequence on an MG (experimental, unvalidated instrumentation)")
@@ -4535,6 +4543,7 @@ public final class BLEManager: NSObject, ObservableObject {
         ecgSendAbortHistorical()
         sendEcgCommand(.toggleLabradorDataGeneration, arg: Whoop5Ecg.ControlSignal.start.rawValue)
         scheduleEcgProbeVerdict(after: BLEManager.ecgProbeCaptureWindow)
+        return true
     }
 
     /// The START list's first member: ABORT_HISTORICAL_TRANSMITS (20), immediately ahead of `124`.
@@ -4580,7 +4589,8 @@ public final class BLEManager: NSObject, ObservableObject {
     /// `reportsResult: false` is the Settings-toggle path — it must not pop the Devices result sheet from
     /// a different screen, and it must not queue a verdict 30 s after the user simply switched something
     /// off. The bytes sent are identical either way.
-    public func ecgStopCapture(reportsResult: Bool = true) {
+    @discardableResult
+    public func ecgStopCapture(reportsResult: Bool = true) -> Bool {
         // requiresOptIn: false — see `ecgStopOverride`. The OFF path outlives the opt-in.
         guard ecgGatesAllow(requiresOptIn: false) else {
             // Do NOT clear `ecgMayBeRunning` here: the stop did not reach the strap, so whatever state it
@@ -4589,7 +4599,7 @@ public final class BLEManager: NSObject, ObservableObject {
                 log("ECG probe: stop could not be sent (needs a connected MG) — the strap may still be "
                     + "streaming, so Stop stays available on the Devices card")
             }
-            return
+            return false
         }
         ecgStopOverride = true
         defer { ecgStopOverride = false }
@@ -4599,6 +4609,7 @@ public final class BLEManager: NSObject, ObservableObject {
         // has rendered the lines are already out, and a later stop is a genuinely separate run.
         let captureStillListening = ecgProbeArmed
         if reportsResult {
+            ecgProbeSilent = false
             beginEcgProbeRun(clearingSteps: true, keepingEvidence: captureStillListening)
         } else {
             ecgProbeSteps = []
@@ -4609,6 +4620,7 @@ public final class BLEManager: NSObject, ObservableObject {
         sendEcgCommand(.toggleLabradorFiltered, arg: 0)
         ecgMayBeRunning = false
         if reportsResult { scheduleEcgProbeVerdict() }
+        return true
     }
 
     /// Clear the probe result (dialog dismissed).
@@ -4642,7 +4654,7 @@ public final class BLEManager: NSObject, ObservableObject {
         // compares it to the clock, and the length of the window lives in the verdict timer alone, so
         // there is one number to get right instead of two that can disagree.
         ecgProbeDeadline = Date()
-        state.ecgProbe = BLEManager.ecgProbeWaiting
+        state.ecgProbe = ecgProbeSilent ? nil : BLEManager.ecgProbeWaiting
     }
 
     /// Render the verdict once the listen window closes. BLE callbacks and this timer both run on the
@@ -4665,7 +4677,7 @@ public final class BLEManager: NSObject, ObservableObject {
                                              candidateFrames: self.ecgProbeCandidates,
                                              windowSeconds: listened)
             self.log("ECG probe:\n\(text)")
-            self.state.ecgProbe = text
+            if !self.ecgProbeSilent { self.state.ecgProbe = text }
         }
     }
 

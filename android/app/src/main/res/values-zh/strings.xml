@@ -5041,4 +5041,6 @@
     <string name="auto_factor_effect_abs_lower">‘%1$s’ 对比 ‘%2$s’：%3$s 低 %4$s（平均 %5$d 对 %6$d，n=%7$d 对 %8$d）。</string>
     <string name="what_affects_today_line">%1$s → %2$s %3$s %4$s</string>
     <string name="backup_newer_schema">此备份由更新版本的 NOOP 创建，无法在此恢复。请更新 NOOP 后重新恢复。你当前的数据未受影响。</string>
+    <string name="explore_metric_hrv_reading_wrist">HRV 读数（手腕）</string>
+    <string name="explore_metric_hrv_reading_ecg">HRV 读数（ECG 表扣）</string>
 </resources>

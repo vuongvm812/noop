@@ -21,10 +21,12 @@ data class EcgCaptureAnalysis(
     val usableSeconds: Double,
     val beatCount: Int?,
     val meanHr: Double?,
+    /** Per entry of [rrMs]: true when it starts on the beat the entry before it ended on. */
+    val rrFollows: List<Boolean> = emptyList(),
 ) {
     companion object {
         /** Bumped whenever the numbers this produces change, so stored captures are recomputed. */
-        const val ANALYSIS_VERSION = 1
+        const val ANALYSIS_VERSION = 2
 
         /** Swift twin: `EcgCaptureAnalysis.analyze(records:referenceRrMs:)`. */
         fun analyze(records: List<EcgRecord>, referenceRrMs: List<Double>): EcgCaptureAnalysis =
@@ -39,6 +41,7 @@ data class EcgCaptureAnalysis(
             val spans = ArrayList<Span>()
             val peaks = ArrayList<Int>()
             val rr = ArrayList<Double>()
+            val follows = ArrayList<Boolean>()
             var scoreSum = 0.0
             var usable = 0.0
             var scored = 0
@@ -65,6 +68,7 @@ data class EcgCaptureAnalysis(
                         for (p in beats.peaks) found.add(segmentStart + p)
                         for (c in beats.confidences) confidences.add(c)
                         for (interval in beats.rrMs) rr.add(interval)
+                        for (i in beats.rrMs.indices) follows.add(i > 0)
                     }
                     for (p in found) peaks.add(runStart + p)
                 }
@@ -102,6 +106,7 @@ data class EcgCaptureAnalysis(
                 usableSeconds = usable,
                 beatCount = if (calibration.isCalibrated) peaks.size else null,
                 meanHr = if (keptCount > 0) 60000.0 / (kept / keptCount.toDouble()) else null,
+                rrFollows = follows,
             )
         }
     }

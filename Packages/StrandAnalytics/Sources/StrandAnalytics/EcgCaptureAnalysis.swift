@@ -10,7 +10,7 @@ import WhoopProtocol
 
 public struct EcgCaptureAnalysis: Equatable, Sendable {
     /// Bumped whenever the numbers this produces change, so stored captures are recomputed.
-    public static let analysisVersion = 1
+    public static let analysisVersion = 2
 
     public struct Span: Equatable, Sendable {
         /// First sample of the record in `samples`.
@@ -36,6 +36,8 @@ public struct EcgCaptureAnalysis: Equatable, Sendable {
     public let peaks: [Int]
     /// Intervals between neighbouring beats of the same usable stretch; empty when uncalibrated.
     public let rrMs: [Double]
+    /// Per entry of `rrMs`: true when it starts on the beat the entry before it ended on.
+    public let rrFollows: [Bool]
     /// Mean record score, 0...1.
     public let quality: Double
     public let usableSeconds: Double
@@ -43,7 +45,8 @@ public struct EcgCaptureAnalysis: Equatable, Sendable {
     public let meanHr: Double?
 
     public init(calibration: EcgRateCalibration, samples: [Int32], spans: [Span], peaks: [Int], rrMs: [Double],
-                quality: Double, usableSeconds: Double, beatCount: Int?, meanHr: Double?) {
+                quality: Double, usableSeconds: Double, beatCount: Int?, meanHr: Double?, rrFollows: [Bool] = []) {
+        self.rrFollows = rrFollows
         self.calibration = calibration
         self.samples = samples
         self.spans = spans
@@ -66,6 +69,7 @@ public struct EcgCaptureAnalysis: Equatable, Sendable {
         var spans = [Span]()
         var peaks = [Int]()
         var rr = [Double]()
+        var follows = [Bool]()
         var scoreSum = 0.0
         var usable = 0.0
         var scored = 0
@@ -88,6 +92,7 @@ public struct EcgCaptureAnalysis: Equatable, Sendable {
                     for p in beats.peaks { found.append(at + p) }
                     confidences.append(contentsOf: beats.confidences)
                     rr.append(contentsOf: beats.rrMs)
+                    for i in beats.rrMs.indices { follows.append(i > 0) }
                 }
                 for p in found { peaks.append(runStart + p) }
             }
@@ -125,7 +130,8 @@ public struct EcgCaptureAnalysis: Equatable, Sendable {
             quality: scored > 0 ? scoreSum / Double(scored) : 0,
             usableSeconds: usable,
             beatCount: calibration.isCalibrated ? peaks.count : nil,
-            meanHr: keptCount > 0 ? 60000.0 / (kept / Double(keptCount)) : nil)
+            meanHr: keptCount > 0 ? 60000.0 / (kept / Double(keptCount)) : nil,
+            rrFollows: follows)
     }
 }
 

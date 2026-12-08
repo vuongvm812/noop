@@ -98,4 +98,14 @@ interface EcgCaptureStore {
      * transaction. Returns false when nothing changed.
      */
     suspend fun saveDerivedEcgCapture(fresh: EcgCaptureEntity, replacingStartTs: List<Long>): Boolean
+
+    /** Store the ECG HRV result; false when the row is gone or no longer holds [recordCount] records. */
+    suspend fun saveEcgHrv(
+        deviceId: String,
+        startTs: Long,
+        recordCount: Int,
+        rmssd: Double,
+        sdnn: Double,
+        beats: Int,
+    ): Boolean
 }

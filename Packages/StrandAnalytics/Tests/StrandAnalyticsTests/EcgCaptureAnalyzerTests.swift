@@ -75,11 +75,46 @@ final class EcgCaptureAnalyzerTests: XCTestCase {
         var read = try await store.ecgCaptures(deviceId: device)[0]
         XCTAssertEqual(read.hrvRmssd, 42)
 
-        try await bank(store, records: 20..<30)
+        // Still short of the usable seconds a reading needs, so nothing replaces the dropped result.
+        try await bank(store, records: 20..<29)
         try await EcgCaptureAnalyzer.refresh(store: store, deviceId: device, now: base + 100)
         read = try await store.ecgCaptures(deviceId: device)[0]
         XCTAssertNil(read.hrvRmssd)
         XCTAssertEqual(read.rhythmAlertedAt, 123)
+    }
+
+    func testRefreshWritesTheHrvColumnsOfAReadableCapture() async throws {
+        let store = try await WhoopStore.inMemory()
+        try await bank(store, records: 0..<30)
+        try await EcgCaptureAnalyzer.refresh(store: store, deviceId: device, now: base + 100)
+        let row = try await store.ecgCaptures(deviceId: device)[0]
+        let loaded = try await EcgCaptureAnalyzer.load(store: store, capture: row)
+        guard case .reading(let hrv) = EcgHrv.compute(try XCTUnwrap(loaded)) else { return XCTFail("refused") }
+        XCTAssertEqual(row.hrvRmssd, hrv.rmssd)
+        XCTAssertEqual(row.hrvSdnn, hrv.sdnn)
+        XCTAssertEqual(row.hrvBeats, hrv.beats)
+    }
+
+    func testARowFromAnOlderAnalysisVersionGetsHrvOnTheNextRefresh() async throws {
+        let store = try await WhoopStore.inMemory()
+        try await bank(store, records: 0..<30)
+        try await EcgCaptureAnalyzer.refresh(store: store, deviceId: device, now: base + 100)
+        let current = try await store.ecgCaptures(deviceId: device)[0]
+        var old = current
+        old.analysisVersion = 1
+        old.hrvRmssd = nil
+        old.hrvSdnn = nil
+        old.hrvBeats = nil
+        old.rhythmAlertedAt = 123
+        try await store.putCapture(old)
+
+        let written = try await EcgCaptureAnalyzer.refresh(store: store, deviceId: device, now: base + 100)
+        XCTAssertEqual(written, 1)
+        let row = try await store.ecgCaptures(deviceId: device)[0]
+        XCTAssertNotNil(row.hrvRmssd)
+        var expected = current
+        expected.rhythmAlertedAt = 123
+        XCTAssertEqual(row, expected)
     }
 
     func testUncalibratedCaptureStoresNoBeats() async throws {

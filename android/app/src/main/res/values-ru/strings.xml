@@ -5288,4 +5288,6 @@
     <string name="auto_factor_effect_abs_lower">‘%1$s’ против ‘%2$s’: %3$s — на %4$s ниже (среднее %5$d против %6$d, n=%7$d против %8$d).</string>
     <string name="what_affects_today_line">%1$s → %2$s %3$s %4$s</string>
     <string name="backup_newer_schema">Эта резервная копия создана более новой версией NOOP, поэтому восстановить её здесь нельзя. Обновите NOOP и восстановите копию снова. Текущие данные не изменены.</string>
+    <string name="explore_metric_hrv_reading_wrist">Измерение ВСР (запястье)</string>
+    <string name="explore_metric_hrv_reading_ecg">Измерение ВСР (застёжка ЭКГ)</string>
 </resources>

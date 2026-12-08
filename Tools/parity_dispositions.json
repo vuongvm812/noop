@@ -3101,6 +3101,22 @@
       "identity_sha256": "df1cae3a8eada8b923bfbde744db6af7eeb810902e0707bdd578c86dd49d108e",
       "platform": "kotlin",
       "rationale": "Room Migration override for 45 to 46; the Swift twin v52-ecg-capture is a GRDB registerMigration closure rather than a function."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/EcgCapture.kt::saveEcgHrv/6#1",
+      "identity_sha256": "3683c48c3aeef1028bd23c519680cf474f789248da2e69554f078d56862cc9fe",
+      "platform": "kotlin",
+      "rationale": "Kotlin's capture pass writes through the EcgCaptureStore interface so tests can fake it; Swift calls WhoopStore.saveEcgHrv directly and declares no matching protocol."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/WhoopDao.kt::updateEcgHrv/6#1",
+      "identity_sha256": "cee367ee80a56ba2ffcbf7c0a743bb62585c44fb211d1f5f99dd787e8355faa6",
+      "platform": "kotlin",
+      "rationale": "Room needs an annotated DAO query for the HRV columns; Swift issues the same UPDATE inline in WhoopStore.saveEcgHrv and declares no separate function."
     }
   ]
 }
