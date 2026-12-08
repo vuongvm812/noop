@@ -28,6 +28,8 @@ final class GarminCloudSync: ObservableObject {
     private let defaults: UserDefaults
     private var pending: (client: GarminCloudClient, challenge: GarminMFAChallenge)?
     private var running: Task<GarminCloudSummary?, Never>?
+    /// The per-activity detail fetch a sync leaves running. Never nil'd, so the next sync can await its exit.
+    private var detailTask: Task<Void, Never>?
     /// Bumped by sign-out; a sync started before it is stale.
     private var sessionGeneration = 0
     /// Bumped by cancel and sign-out; a sign-in started before it is stale.
@@ -82,6 +84,7 @@ final class GarminCloudSync: ObservableObject {
         sessionGeneration += 1
         running?.cancel()
         running = nil
+        detailTask?.cancel()
         isSyncing = false
         tokens.clear()
         cancelSignIn()
@@ -128,7 +131,8 @@ final class GarminCloudSync: ObservableObject {
     // MARK: - Sync
 
     /// Pull what is new. nil when signed out or when the pull failed (`errorText` says why). A VO2max failure
-    /// alone still returns what was stored. A call during a running sync waits for that one.
+    /// alone still returns what was stored. A call during a running sync waits for that one. Activity details
+    /// are fetched afterwards, without the caller waiting.
     @discardableResult
     func syncIfSignedIn() async -> GarminCloudSummary? {
         if let running { return await running.value }
@@ -145,15 +149,20 @@ final class GarminCloudSync: ObservableObject {
     private func sync(session: Int) async -> GarminCloudSummary? {
         guard session == sessionGeneration else { return nil }
         isSyncing = true
-        errorText = nil
         defer { if session == sessionGeneration { isSyncing = false } }
+        // Two writers must not overlap. What the cancelled fetch left is still waiting, so this sync resumes it.
+        detailTask?.cancel()
+        await detailTask?.value
+        errorText = nil
         guard let store = await repo.storeHandle(), session == sessionGeneration else { return nil }
         let now = Date()
         let today = Repository.localDayKey(now)
         let from = Self.startDay(lastFetched: defaults.string(forKey: Self.lastDayKey), now: now)
         let api = GarminAPI(transport: GarminCloudClient(), storage: tokens)
         do {
-            let activities = try await api.activities(from: from, to: today)
+            // Earlier activities still waiting for their details are listed again.
+            let detailsFrom = try await GarminCloudDetailSync.listFrom(store: store, now: now)
+            let activities = try await api.activities(from: min(from, detailsFrom ?? from), to: today)
             // Signed out while fetching: fetch and store nothing more.
             guard session == sessionGeneration else { return nil }
             var vo2: [GarminVo2maxDay] = []
@@ -182,20 +191,45 @@ final class GarminCloudSync: ObservableObject {
             defaults.set(try? JSONEncoder().encode(summary), forKey: Self.lastSummaryKey)
             lastSyncAt = now
             lastSummary = summary
+            detailTask = Task {
+                await self.fetchDetails(activities, api: api, into: store, dismissed: dismissed, session: session)
+            }
             return summary
-        } catch GarminCloudError.notSignedIn {
-            // A stale sync must not clear a newer session.
-            guard session == sessionGeneration else { return nil }
+        } catch {
+            report(error, session: session)
+            return nil
+        }
+    }
+
+    private func fetchDetails(_ activities: [GarminActivity], api: GarminAPI, into store: WhoopStore,
+                              dismissed: [(start: Int, end: Int)], session: Int) async {
+        var received = false
+        do {
+            let details = try await GarminCloudDetailSync.run(
+                activities, into: store, dismissed: dismissed,
+                fetch: {
+                    let detail = try await api.activityDetail(id: $0)
+                    received = true
+                    return detail
+                })
+            // Cancelled by the next sync: that is no failure to show.
+            if let error = details.error, !Task.isCancelled { report(error, session: session) }
+        } catch {
+            report(error, session: session)
+        }
+        // Not `refresh()`: it reloads only when the day or sleep caches moved, and details move neither.
+        if received { await repo.publishManualRecompute() }
+    }
+
+    private func report(_ error: Error, session: Int) {
+        // A stale sync must not clear a newer session.
+        guard session == sessionGeneration else { return }
+        if case GarminCloudError.notSignedIn = error {
             // The session is no longer accepted: only a new sign-in recovers.
             tokens.clear()
             isSignedIn = false
-            errorText = Self.message(GarminCloudError.notSignedIn)
-            return nil
-        } catch {
-            guard session == sessionGeneration else { return nil }
-            errorText = Self.message(error)
-            return nil
         }
+        errorText = Self.message(error)
     }
 
     /// The first run reaches back `backfillDays`; later runs start `overlapDays` before the last fetched day.

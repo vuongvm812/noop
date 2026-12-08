@@ -69,17 +69,22 @@ reliable in real-world use.
 ## Fork exception — Garmin Connect, read-only
 
 This fork's owner approved one further network lane, on iOS and macOS only: NOOP can sign in to the
-user's **own Garmin account** and copy their **workouts and VO₂ max** from Garmin Connect. It is a
+user's **own Garmin account** and copy their **workouts (with each activity's route, time series and laps)
+and VO₂ max** from Garmin Connect. It is a
 deliberate exception to "no account, no cloud dependency", and it holds only while all of these do:
 
 - **Opt-in.** Until the user signs in under Data Sources, no request is ever made. Nothing else in the app
   depends on it.
 - **Read-only toward Garmin.** The client reads; it never uploads, edits or deletes anything at Garmin.
   The only non-GET requests are the sign-in and token exchanges.
+- **A fixed set of reads.** The activity list, the daily VO₂ max, and for each activity
+  `activity-service/activity/{id}`, `…/{id}/details` and `…/{id}/splits`. Details are asked for once per
+  activity (again if it is retimed at Garmin), at most ten activities per Sync, one request at a time.
 - **No credential storage.** The password goes to Garmin once, at sign-in. Only session tokens are kept,
   in the Keychain, on this device. Sign out deletes them; already imported data stays.
 - **Local authority.** Imported rows land in the on-device database under `garmin-cloud`. A workout that
-  another source already holds is only filled where it had nothing, never overwritten.
+  another source already holds is only filled where it had nothing, never overwritten; the same holds for
+  its route. Detail series are reference data (`deviceMetricSample`) that no score reads.
 - **No NOOP server.** The app talks to Garmin's hosts directly. One of the two token exchanges also fetches
   the public OAuth consumer key from the `garth` project's bucket (`thegarth.s3.amazonaws.com`).
 

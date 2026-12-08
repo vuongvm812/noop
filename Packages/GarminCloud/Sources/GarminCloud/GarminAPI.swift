@@ -51,6 +51,31 @@ public actor GarminAPI {
         try GarminParser.vo2max(try await get("/metrics-service/metrics/maxmet/daily/\(from)/\(to)"))
     }
 
+    /// One activity's totals, time series, GPS track and laps: three requests, one after another.
+    /// A missing time series or laps (404) is empty; a missing activity throws.
+    public func activityDetail(id: Int64) async throws -> GarminActivityDetail {
+        let base = "/activity-service/activity/\(id)"
+        let summary = try GarminParser.summary(try await get(base))
+        let details = try GarminParser.details(try await getPart(base + "/details", query: [
+            ("maxChartSize", String(Self.maxChartSize)), ("maxPolylineSize", String(Self.maxPolylineSize)),
+        ]))
+        let laps = try GarminParser.laps(try await getPart(base + "/splits"))
+        return GarminActivityDetail(summary: summary, series: details.series, track: details.track, laps: laps)
+    }
+
+    /// The most time-series rows and track points Garmin is asked for; it thins longer activities itself.
+    static let maxChartSize = 2000
+    static let maxPolylineSize = 4000
+
+    /// `get`, with a 404 read as an empty answer.
+    private func getPart(_ path: String, query: [(String, String)] = []) async throws -> Data {
+        do {
+            return try await get(path, query: query)
+        } catch GarminCloudError.http(404) {
+            return Data()
+        }
+    }
+
     private func get(_ path: String, query: [(String, String)] = []) async throws -> Data {
         guard var tokens = storage.load() else { throw GarminCloudError.notSignedIn }
         if tokens.isExpired(at: now()) { tokens = try await refresh(tokens) }
@@ -83,7 +108,8 @@ public actor GarminAPI {
     }
 
     private func refresh(_ tokens: GarminTokens) async throws -> GarminTokens {
-        let new = try await auth.refresh(tokens)
+        // Its own task: Garmin rotates the refresh token, so a cancelled caller must not drop the answer.
+        let new = try await Task { [auth] in try await auth.refresh(tokens) }.value
         // Signing out while the refresh was in flight must not bring the session back, and signing in again
         // must not have its session overwritten by the old one.
         guard let stored = storage.load() else { throw GarminCloudError.notSignedIn }

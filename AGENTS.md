@@ -20,7 +20,8 @@ sync, never read data back, and ship no receiver or hosted service in this repos
 
 **This fork adds one owner-approved exception:** an opt-in, read-only Garmin Connect lane on iOS and macOS
 (`Packages/GarminCloud`, `Strand/GarminCloud`) that signs in to the user's own Garmin account and copies
-workouts and VO₂ max into the local database. It does nothing until the user signs in, never writes to
+workouts (with each activity's route, time series and laps, from the activity, details and splits
+endpoints) and VO₂ max into the local database. It does nothing until the user signs in, never writes to
 Garmin, stores tokens only, and relies on an unofficial API that may break. Its boundary is in
 [`docs/SCOPE.md`](docs/SCOPE.md); do not widen it without the owner.
 

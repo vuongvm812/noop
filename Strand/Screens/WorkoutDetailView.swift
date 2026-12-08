@@ -2,6 +2,7 @@ import SwiftUI
 import StrandDesign
 import StrandAnalytics
 import StrandImport
+import GarminCloud
 import WhoopStore
 import WhoopProtocol
 import Foundation
@@ -85,6 +86,16 @@ struct WorkoutDetailView: View {
     @State private var cadenceBuckets: [MetricBucket] = []
     @State private var elevationBuckets: [MetricBucket] = []
 
+    /// What Garmin Connect stored about this session (#150): laps and ascent. nil without a signed-in fetch.
+    @State private var cloudDetails: GarminCloudActivityDetails?
+    @State private var speedBuckets: [MetricBucket] = []
+    /// True when the HR curve is Garmin Connect's trace, because the row's own source recorded none.
+    @State private var hrFromCloud = false
+    /// Garmin's own ascent, when the elevation chart shows Garmin's series.
+    @State private var cloudAscentM: Double?
+    /// True for a route downloaded from another service, whatever source the workout row itself has.
+    @State private var routeDownloaded = false
+
     /// The current best race predictions, read only for a qualifying run so "This run predicts" can mark
     /// the targets this run holds. nil until loaded, and for every other workout.
     @State private var raceBest: RacePredictor.Result?
@@ -112,6 +123,8 @@ struct WorkoutDetailView: View {
                        tint: StrandPalette.metricPurple)
             metricCard(kind: .altitudeM, title: "ELEVATION", unit: "m", buckets: elevationBuckets,
                        tint: StrandPalette.metricCyan)
+            speedCard
+            lapsCard
             zonesCard
             heartRateRecoveryCard
             watchReferenceCard
@@ -133,14 +146,29 @@ struct WorkoutDetailView: View {
     private func load() async {
         // #524: the GPS route, if this session recorded one on-device. Decoded to points only when ≥2 were
         // captured so the map only ever draws a real route.
-        let stored = await repo.workoutRoute(startTs: row.startTs, sport: row.sport)
+        var stored = await repo.workoutRoute(startTs: row.startTs, sport: row.sport)
+        let cloud = await repo.garminCloudDetails(from: row.startTs, to: row.endTs)
+        // A downloaded route can sit on Garmin Connect's own row, hidden behind this one.
+        var fromCloudRow = false
+        if stored == nil, let cloud {
+            stored = await repo.garminCloudRoute(of: cloud)
+            fromCloudRow = stored != nil
+        }
         let decoded = RouteMath.decode(stored?.polyline ?? "")
         let routePoints = decoded.count >= 2 ? decoded : []
 
         // HR curve over the exact session window — a finer bucket than the 24h chart so a short run
         // still reads as a curve, not a handful of points.
         let buckets = await repo.workoutHrBuckets(from: row.startTs, to: row.endTs, source: row.source)
-        let points = buckets.map { TrendPoint(date: Date(timeIntervalSince1970: TimeInterval($0.ts)), value: $0.bpm) }
+        var points = buckets.map { TrendPoint(date: Date(timeIntervalSince1970: TimeInterval($0.ts)), value: $0.bpm) }
+        var cloudHr = false
+        if points.count < 2, cloud != nil {
+            let trace = await repo.garminCloudBuckets(kind: .activityHrBpm, from: row.startTs, to: row.endTs)
+            if trace.count > 1 {
+                points = trace.map { TrendPoint(date: Date(timeIntervalSince1970: TimeInterval($0.ts)), value: $0.value) }
+                cloudHr = true
+            }
+        }
 
         // Zones: prefer the imported per-workout percentages (a WHOOP-computed split), and only fall
         // back to deriving zone-minutes from the strap's own raw HR when the row has none — so we
@@ -183,9 +211,22 @@ struct WorkoutDetailView: View {
         }
 
         let reference = await repo.workoutWatchReference(from: row.startTs, to: row.endTs, source: row.source)
-        let power = await repo.workoutMetricBuckets(kind: .powerW, from: row.startTs, to: row.endTs, source: row.source)
-        let cadence = await repo.workoutMetricBuckets(kind: .cadence, from: row.startTs, to: row.endTs, source: row.source)
-        let elevation = await repo.workoutMetricBuckets(kind: .altitudeM, from: row.startTs, to: row.endTs, source: row.source)
+        var power = await repo.workoutMetricBuckets(kind: .powerW, from: row.startTs, to: row.endTs, source: row.source)
+        var cadence = await repo.workoutMetricBuckets(kind: .cadence, from: row.startTs, to: row.endTs, source: row.source)
+        var elevation = await repo.workoutMetricBuckets(kind: .altitudeM, from: row.startTs, to: row.endTs, source: row.source)
+        var speed: [MetricBucket] = []
+        var ascent: Double?
+        if let cloud {
+            if power.isEmpty { power = await repo.garminCloudBuckets(kind: .powerW, from: row.startTs, to: row.endTs) }
+            if cadence.isEmpty { cadence = await repo.garminCloudBuckets(kind: .cadence, from: row.startTs, to: row.endTs) }
+            if elevation.isEmpty {
+                elevation = await repo.garminCloudBuckets(kind: .altitudeM, from: row.startTs, to: row.endTs)
+                ascent = cloud.ascentM
+            }
+            speed = await repo.garminCloudBuckets(kind: .speedMps, from: row.startTs, to: row.endTs)
+        }
+        let measured = stored.flatMap { WorkoutRoute(stored: $0).points }
+        let downloaded = fromCloudRow || measured?.allSatisfy { $0.accuracyM < 0 } == true
         var best: RacePredictor.Result?
         if RacePredictor.qualifies(Repository.raceRun(row)) { best = await repo.racePredictions(persistHistory: false) }
 
@@ -196,6 +237,11 @@ struct WorkoutDetailView: View {
             self.elevationBuckets = elevation
             self.watchReference = reference
             self.route = routePoints
+            self.routeDownloaded = downloaded
+            self.cloudDetails = cloud
+            self.speedBuckets = speed
+            self.hrFromCloud = cloudHr
+            self.cloudAscentM = ascent
             self.hrPoints = points
             self.zoneMinutes = minutes
             self.zonesFromImport = fromImport
@@ -467,6 +513,7 @@ struct WorkoutDetailView: View {
     /// or Health Connect) says "Imported from Apple Health" / "Imported" so the user is not told
     /// their phone recorded GPS data that actually came from another app.
     private var routeOriginLabel: LocalizedStringKey {
+        if routeDownloaded { return "Imported" }
         switch WorkoutSource.classify(row.source) {
         // "Imported" rather than naming the app: every string here is one the catalog already carries in
         // all nine locales, so the honesty fix ships translated on day one. A source-specific variant
@@ -479,6 +526,9 @@ struct WorkoutDetailView: View {
     }
 
     private var routeDescription: String {
+        if routeDownloaded {
+            return String(localized: "This stays on your device. It is never uploaded, never synced, never shared.")
+        }
         switch WorkoutSource.classify(row.source) {
         // Same rule as the overline: both of these are existing catalog keys with all nine locales. The
         // imported line carries the privacy claim without the "recorded on your device" the original
@@ -521,7 +571,7 @@ struct WorkoutDetailView: View {
                     ChartFooter([
                         ("Low", "\(Int(lo.rounded())) \(unit)"),
                         ("High", "\(Int(hi.rounded())) \(unit)"),
-                        ("Gain", "\(Int(WorkoutMetricStats.elevationGain(values).rounded())) \(unit)"),
+                        ("Gain", "\(Int((cloudAscentM ?? WorkoutMetricStats.elevationGain(values)).rounded())) \(unit)"),
                     ])
                 } else {
                     ChartFooter([
@@ -531,6 +581,94 @@ struct WorkoutDetailView: View {
                 }
             }
         }
+    }
+
+    // MARK: - Speed and laps (Garmin Connect)
+
+    /// Speed in the distance unit per hour. Axis and tooltips are speed; an on-foot sport also reads pace.
+    @ViewBuilder private var speedCard: some View {
+        if speedBuckets.count > 1 {
+            let imperial = distanceUnitSystem == .imperial
+            let unit = imperial ? "mph" : "km/h"
+            let perMps = imperial ? UnitFormatter.kmToMiles(3.6) : 3.6
+            let values = speedBuckets.map { $0.value * perMps }
+            let fastest = speedBuckets.map(\.value).max() ?? 0
+            let tint = StrandPalette.effortBright
+            ChartCard(title: "SPEED", subtitle: String(localized: "From Garmin Connect"), tint: tint) {
+                TrendChart(
+                    points: zip(speedBuckets, values).map {
+                        TrendPoint(date: Date(timeIntervalSince1970: TimeInterval($0.ts)), value: $1)
+                    },
+                    gradient: Gradient(colors: [tint.opacity(0.7), tint]),
+                    valueRange: 0...((values.max() ?? 1) * 1.08 + 1),
+                    showsArea: true,
+                    valueFormat: { String(format: "%.1f", $0) + " " + unit },
+                    dateFormat: { Self.tooltipTime.string(from: $0) },
+                    accessibilityLabel: unit + ", " + WorkoutSource.displaySport(row.sport),
+                    workoutTimeAxis: Date(timeIntervalSince1970: TimeInterval(row.startTs))...Date(timeIntervalSince1970: TimeInterval(row.endTs))
+                )
+            } footer: {
+                if WorkoutCatalog.isOnFoot(row.sport) {
+                    ChartFooter([("Best pace", fastest < 0.1 ? "–" : pace(metres: fastest, seconds: 1))])
+                } else {
+                    ChartFooter([("Max", String(format: "%.1f", values.max() ?? 0) + " " + unit)])
+                }
+            }
+        }
+    }
+
+    /// Garmin's laps. Hidden for a single lap, which only repeats the session totals.
+    @ViewBuilder private var lapsCard: some View {
+        if let laps = cloudDetails?.laps, laps.count > 1 {
+            let onFoot = WorkoutCatalog.isOnFoot(row.sport)
+            VStack(alignment: .leading, spacing: NoopMetrics.gap) {
+                SectionHeader("Laps", overline: "From Garmin Connect")
+                NoopCard(tint: StrandPalette.effortColor) {
+                    Grid(alignment: .trailing, horizontalSpacing: NoopMetrics.gap, verticalSpacing: NoopMetrics.gap) {
+                        GridRow {
+                            Text("Lap").strandOverline()
+                            Text("Time").strandOverline()
+                            Text("Distance").strandOverline()
+                            Text(onFoot ? "Pace" : "Speed").strandOverline()
+                            Text("Avg HR").strandOverline()
+                        }
+                        ForEach(Array(laps.enumerated()), id: \.offset) { index, lap in
+                            GridRow {
+                                Text("\(index + 1)" as String)
+                                Text(lapTime(lap.durationS))
+                                Text(distanceLabel(lap.distanceM))
+                                Text(lapRate(lap, onFoot: onFoot))
+                                Text(lap.avgHr.map { "\($0)" } ?? "–")
+                            }
+                            .font(StrandFont.number(15))
+                            .foregroundStyle(StrandPalette.textPrimary)
+                        }
+                    }
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .frame(maxWidth: .infinity)
+                }
+            }
+        }
+    }
+
+    private func lapTime(_ seconds: Double) -> String {
+        let total = Int(seconds.rounded())
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+
+    private func pace(metres: Double, seconds: Double) -> String {
+        guard metres > 0, seconds > 0 else { return "–" }
+        return UnitFormatter.paceFromSecPerKm(seconds / (metres / 1000), system: distanceUnitSystem)
+    }
+
+    private func lapRate(_ lap: GarminLap, onFoot: Bool) -> String {
+        guard let metres = lap.distanceM, lap.durationS > 0 else { return "–" }
+        if onFoot { return pace(metres: metres, seconds: lap.durationS) }
+        let kmh = metres / lap.durationS * 3.6
+        return distanceUnitSystem == .imperial
+            ? String(format: "%.1f mph", UnitFormatter.kmToMiles(kmh))
+            : String(format: "%.1f km/h", kmh)
     }
 
     // MARK: - HR curve
@@ -543,7 +681,8 @@ struct WorkoutDetailView: View {
             VStack(alignment: .leading, spacing: NoopMetrics.gap) {
                 ChartCard(
                     title: "HEART RATE",
-                    subtitle: String(localized: "Beats per minute across the session"),
+                    subtitle: hrFromCloud ? String(localized: "From Garmin Connect")
+                        : String(localized: "Beats per minute across the session"),
                     trailing: row.avgHr.map { String(localized: "avg \($0)") },
                     tint: StrandPalette.effortColor
                 ) {
@@ -568,7 +707,7 @@ struct WorkoutDetailView: View {
                 // stay from the recorded session (preservingCaptured keeps the captured strain/zones). When
                 // the typed average disagrees materially with this trace's own mean AND the row carries that
                 // captured strain/zones, say so plainly. We do NOT re-score from the typed number.
-                if avgHrEditedDisclosure(traceMean: values.reduce(0, +) / Double(values.count)) {
+                if !hrFromCloud, avgHrEditedDisclosure(traceMean: values.reduce(0, +) / Double(values.count)) {
                     Text("The average above was edited. The graph, zones and Effort stay from the recorded session.")
                         .font(StrandFont.footnote)
                         .foregroundStyle(StrandPalette.textTertiary)

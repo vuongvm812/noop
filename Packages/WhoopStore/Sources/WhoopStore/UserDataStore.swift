@@ -93,15 +93,17 @@ extension WhoopStore {
         }
     }
 
-    /// Routes that carry per-fix measurements, newest workout first.
+    /// Routes that carry per-fix measurements, newest workout first. A route with a negative accuracy
+    /// (downloaded from another service, which gives none) is left out, so it never takes a place in `limit`.
     public func measuredRoutes(limit: Int) async throws -> [StoredRoute] {
         try syncRead { db in
             try Row.fetchAll(db, sql: """
                 SELECT startTs, sport, routePolyline, routePointsJSON FROM workout
                 WHERE routePolyline IS NOT NULL AND routePointsJSON IS NOT NULL
+                  AND routePointsJSON NOT LIKE '%accuracyM_:-%'
                 UNION
                 SELECT startTs, sport, routePolyline, routePointsJSON FROM unmatchedRoute
-                WHERE routePointsJSON IS NOT NULL
+                WHERE routePointsJSON IS NOT NULL AND routePointsJSON NOT LIKE '%accuracyM_:-%'
                 ORDER BY startTs DESC LIMIT ?
                 """, arguments: [limit])
                 .map { StoredRoute(startTs: $0["startTs"], sport: $0["sport"],

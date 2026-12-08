@@ -1,4 +1,5 @@
 import XCTest
+import GarminCloud
 import SQLite3
 import WhoopStore
 @testable import Strand
@@ -136,6 +137,42 @@ final class BackupCompleteRoundTripTests: XCTestCase {
         }
         XCTAssertEqual(try dump(live), before)
         XCTAssertEqual(BackupSettings.encode(BackupSettings.snapshot(from: to)), BackupSettings.encode(snapshot))
+    }
+
+    func testGarminCloudRouteSeriesAndLapsSurviveExportWipeRestore() async throws {
+        let source = tmp.appendingPathComponent("cloud.sqlite").path
+        let store = try await WhoopStore(path: source)
+        let start = 1_790_000_000
+        let activity = GarminActivity(
+            id: 7, typeKey: "running", startTs: start, startLocal: nil, durationS: 600, elapsedS: 600,
+            distanceM: 1500, avgHr: 140, maxHr: 170, calories: 80, aerobicTE: nil, anaerobicTE: nil, vo2max: nil)
+        _ = try await GarminCloudWriter.persist(activities: [activity], vo2: [], into: store)
+        let detail = GarminActivityDetail(
+            series: [GarminActivityPoint(ts: start, hr: 140, speedMps: 2.5)],
+            track: [GarminTrackPoint(lat: 10.5, lon: 106.5, elevationM: 12, tMs: Int64(start) * 1000),
+                    GarminTrackPoint(lat: 10.51, lon: 106.51, tMs: Int64(start + 60) * 1000)],
+            laps: [GarminLap(startTs: start, durationS: 600, distanceM: 1500)])
+        try await GarminCloudDetailSync.persist(detail, of: activity, into: store)
+        let route = try await store.workoutRoute(startTs: start, sport: "Running")
+        try sql(source, "PRAGMA wal_checkpoint(TRUNCATE)")
+
+        let backup = tmp.appendingPathComponent("cloud.noopbak")
+        try DataBackup.writeBackupForTesting(databaseAt: URL(fileURLWithPath: source), to: backup, settings: [:])
+        let live = tmp.appendingPathComponent("cloud-live.sqlite").path
+        let (defaults, _) = try freshDefaults()
+        guard case .imported = DataBackup.restore(from: backup, toDatabaseAt: live, settingsDefaults: defaults) else {
+            return XCTFail("restore failed")
+        }
+
+        let restored = try await WhoopStore(path: live)
+        let restoredRoute = try await restored.workoutRoute(startTs: start, sport: "Running")
+        XCTAssertNotNil(route?.pointsJSON)
+        XCTAssertEqual(restoredRoute, route)
+        let speed = try await restored.deviceMetricSamples(deviceId: "garmin-cloud", kind: .speedMps,
+                                                           from: start, to: start + 600)
+        XCTAssertEqual(speed.map(\.value), [2.5])
+        let details = await GarminCloudActivityDetails.covering(from: start, to: start + 600, in: restored)
+        XCTAssertEqual(details?.laps, detail.laps)
     }
 
     /// A backup in the v50 shape, holding one workout at (100, Running).

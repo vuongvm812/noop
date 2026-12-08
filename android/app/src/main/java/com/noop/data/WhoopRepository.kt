@@ -410,6 +410,11 @@ enum class DeviceMetricKind(val wire: String) {
     POWER_W("power_w"),
     /** Workout altitude in metres. */
     ALTITUDE_M("altitude_m"),
+    /** Heart rate in bpm from a downloaded activity record (Garmin Connect, Apple builds only): a reference
+     *  trace for one workout's chart that no score reads. */
+    ACTIVITY_HR_BPM("activity_hr_bpm"),
+    /** Workout speed in metres per second. */
+    SPEED_MPS("speed_mps"),
 }
 
 /**
