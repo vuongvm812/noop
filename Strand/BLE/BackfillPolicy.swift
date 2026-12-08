@@ -61,3 +61,17 @@ enum BackfillPolicy {
         }
     }
 }
+
+/// The backfill idle watchdog's bookkeeping: each offload frame only records the time, and one pending
+/// timer checks it when it fires, instead of a work item being cancelled and reallocated per frame.
+struct BackfillIdleDeadline {
+    private(set) var lastProgressNanos: UInt64 = 0
+
+    mutating func noteProgress(nowNanos: UInt64) { lastProgressNanos = nowNanos }
+
+    /// Nanoseconds still to wait before the link has been idle for `timeoutNanos`; nil once it has.
+    func remainingNanos(nowNanos: UInt64, timeoutNanos: UInt64) -> UInt64? {
+        let idle = nowNanos >= lastProgressNanos ? nowNanos - lastProgressNanos : 0
+        return idle >= timeoutNanos ? nil : timeoutNanos - idle
+    }
+}

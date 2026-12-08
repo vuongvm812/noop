@@ -5,6 +5,11 @@ import WhoopProtocol
 import WhoopStore
 import OuraProtocol
 import GarminProtocol
+#if os(iOS)
+import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
 
 /// Observable snapshot of the live connection + biometric state, driven by FrameRouter
 /// (from decoded frames) and BLEManager (from CoreBluetooth callbacks).
@@ -577,6 +582,8 @@ public final class LiveState: ObservableObject {
     /// True while a historical offload session is running, so screens can say "Syncing strap
     /// history…" instead of presenting half-loaded data as final (#77).
     @Published public var backfilling = false
+    /// True between an offload session ending and the decision whether to re-kick another (#364).
+    @Published public var autoContinuePending = false
     /// #1164 — true when the strap reports banked records newer than our local HR frontier (the strap has
     /// data we haven't ingested yet), even when no offload is actively running. Set by BLEManager from the
     /// GET_DATA_RANGE newest vs. the collector's latest HR sample, with the same 5-min `behindGapSeconds`
@@ -831,9 +838,10 @@ public final class LiveState: ObservableObject {
         if logBuffer.count > Self.maxLogLines + Self.trimSlack {
             logBuffer.removeFirst(logBuffer.count - Self.maxLogLines)
         }
-        // Onto disk as it is logged, so a restart loses nothing and an export carries the runs before it.
+        // Onto disk as it is logged (on the archive's own queue), so a restart loses nothing and an export
+        // carries the runs before it.
         // BEFORE the coalesced publish and never inside it: capture is per line, only the notification waits.
-        Self.archive.append(safe)
+        Self.archive.enqueue(safe)
         publishLogCoalesced()
         // #990: fold the Backfiller's per-session "session persisted N rows" summary into the persisted
         // ALL-TIME drained-rows tally, right here at the single log sink (no new BLE seam). The summary
@@ -937,6 +945,16 @@ public final class LiveState: ObservableObject {
             now: Date()))
         defaults.removeObject(forKey: legacyGenerationsKey)
         defaults.removeObject(forKey: legacyTailKey)
+        // Queued lines must reach disk before a normal exit.
+        atexit { LiveState.archive.flush() }
+        #if os(iOS)
+        let terminating = UIApplication.willTerminateNotification
+        #else
+        let terminating = NSApplication.willTerminateNotification
+        #endif
+        _ = NotificationCenter.default.addObserver(forName: terminating, object: nil, queue: nil) { _ in
+            archive.flush()
+        }
         return archive
     }()
 
@@ -1106,6 +1124,49 @@ public final class LiveState: ObservableObject {
 
     private static let hexRunRegex = try? NSRegularExpression(pattern: "[0-9a-fA-F]{16,}")
 
+    /// `redactPii`'s text rules, compiled once: it runs on every log line. `needs` is text every match
+    /// of the pattern must contain, so a line without it never reaches the regex engine.
+    private struct RedactionRule: @unchecked Sendable {
+        let regex: NSRegularExpression
+        let template: String
+        let needs: [String]
+
+        init(_ pattern: String, _ template: String, needs: [String],
+             options: NSRegularExpression.Options = []) {
+            // A literal pattern that fails to compile would silently stop redacting, so it must trap.
+            regex = try! NSRegularExpression(pattern: pattern, options: options)
+            self.template = template
+            self.needs = needs
+        }
+
+        func apply(to s: inout String) {
+            let ns = s as NSString
+            guard needs.contains(where: { ns.range(of: $0, options: .literal).location != NSNotFound }) else { return }
+            let range = NSRange(location: 0, length: ns.length)
+            guard regex.firstMatch(in: s, range: range) != nil else { return }
+            s = regex.stringByReplacingMatches(in: s, range: range, withTemplate: template)
+        }
+    }
+
+    private nonisolated static let macRule = RedactionRule(
+        "([0-9A-Fa-f]{2}):[0-9A-Fa-f]{2}:[0-9A-Fa-f]{2}:[0-9A-Fa-f]{2}:[0-9A-Fa-f]{2}:([0-9A-Fa-f]{2})",
+        "$1:••:••:••:••:$2", needs: [":"])
+    private nonisolated static let serialRule = RedactionRule(
+        "WHOOP (?=[0-9A-Za-z]{6,})[0-9A-Za-z]*[0-9][0-9A-Za-z]*", "WHOOP <serial>", needs: ["WHOOP "])
+    private nonisolated static let peripheralRule = RedactionRule(
+        "(?![0-9A-Fa-f]{8}-(?:0000-1000-8000-00805f9b34fb|8d6d-82b8-614a-1c8cb0f8dcc6))[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}",
+        "<device>", needs: ["-"], options: [.caseInsensitive])
+    private nonisolated static let whoopNoopIdRule = RedactionRule(
+        "whoop-([A-Za-z0-9]{3})[A-Za-z0-9-]{3,}(-noop)", "whoop-$1…$2", needs: ["whoop-"])
+    private nonisolated static let whoopIdRule = RedactionRule(
+        "whoop-([A-Za-z0-9]{3})[A-Za-z0-9-]{3,}", "whoop-$1…", needs: ["whoop-"])
+    private nonisolated static let ouraNoopIdRule = RedactionRule(
+        "oura-([A-Za-z0-9]{3})[A-Za-z0-9-]{3,}(-noop)", "oura-$1…$2", needs: ["oura-"])
+    private nonisolated static let ouraIdRule = RedactionRule(
+        "oura-([A-Za-z0-9]{3})[A-Za-z0-9-]{3,}", "oura-$1…", needs: ["oura-"])
+    private nonisolated static let possessiveNameRule = RedactionRule(
+        "[\\p{L}\\p{N}_.\\-]+(['\u{2019}]s\\s+(?i:whoop))", "<name>$1", needs: ["'", "\u{2019}"])
+
     nonisolated static func redactPii(_ s: String) -> String {
         var out = s
         // Hex first: the text rules below must not see (or mangle) a run we are about to mask.
@@ -1124,9 +1185,7 @@ public final class LiveState: ObservableObject {
                 out = rebuilt
             }
         }
-        out = out.replacingOccurrences(
-            of: "([0-9A-Fa-f]{2}):[0-9A-Fa-f]{2}:[0-9A-Fa-f]{2}:[0-9A-Fa-f]{2}:[0-9A-Fa-f]{2}:([0-9A-Fa-f]{2})",
-            with: "$1:••:••:••:••:$2", options: .regularExpression)
+        Self.macRule.apply(to: &out)
         // #1193 field capture: the old rule required a DIGIT straight after "WHOOP ", but real serials
         // start with letters as often as digits - "WHOOP MGB0779473" sat unredacted in a log attached to
         // an issue while "WHOOP 4C1594026" beside it was masked. The rule now accepts any alnum run of 6+
@@ -1136,12 +1195,9 @@ public final class LiveState: ObservableObject {
         // service 1150" is a real diagnostic line, and PUFFIN is six alnum characters. A serial always
         // carries a digit; a word does not. "WHOOP 4.0" stays untouched for a different reason - the dot
         // stops the run at one character, short of the six the lookahead demands.
-        out = out.replacingOccurrences(
-            of: "WHOOP (?=[0-9A-Za-z]{6,})[0-9A-Za-z]*[0-9][0-9A-Za-z]*", with: "WHOOP <serial>", options: .regularExpression)
+        Self.serialRule.apply(to: &out)
         // Mask a CoreBluetooth peripheral UUID, but NOT a standard-BLE / WHOOP-vendor service UUID.
-        out = out.replacingOccurrences(
-            of: "(?![0-9A-Fa-f]{8}-(?:0000-1000-8000-00805f9b34fb|8d6d-82b8-614a-1c8cb0f8dcc6))[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}",
-            with: "<device>", options: [.regularExpression, .caseInsensitive])
+        Self.peripheralRule.apply(to: &out)
         // #1303: an ADOPTED device id (`whoop-<SERIAL>`) is a device identifier in every line that prints
         // an id. Neither rule above catches it — the MAC rule wants MAC shape and the serial rule wants the
         // literal "WHOOP " then a DIGIT, while an adopted id is `whoop-` + a serial commonly starting with
@@ -1150,24 +1206,16 @@ public final class LiveState: ObservableObject {
         // what lets a reader tell derived rows from measured ones. Six-character minimum matches
         // `minSerialLength`, so `my-whoop` and `my-whoop-noop` are untouched. Kotlin twin in
         // `redactStrapLogPii`.
-        out = out.replacingOccurrences(
-            of: "whoop-([A-Za-z0-9]{3})[A-Za-z0-9-]{3,}(-noop)",
-            with: "whoop-$1…$2", options: .regularExpression)
-        out = out.replacingOccurrences(
-            of: "whoop-([A-Za-z0-9]{3})[A-Za-z0-9-]{3,}",
-            with: "whoop-$1…", options: .regularExpression)
+        Self.whoopNoopIdRule.apply(to: &out)
+        Self.whoopIdRule.apply(to: &out)
         // #2092: an Oura device id (`oura-<serial>`) is the same #1303 gap for the OTHER brand — neither
         // rule above catches it, since the prefix isn't "whoop-". Exact same shape (3-character prefix +
         // `…`, matching `OuraSerialIdentity.logSafe`) and the same `-noop`-suffix-preserving pair, since
         // `DeviceRegistryStore.computedSuffix` is brand-agnostic — an Oura device gets a `oura-<serial>
         // -noop` sibling the same way a WHOOP strap does. Applied AFTER the WHOOP rules but that ordering
         // is not load-bearing: the two prefixes never overlap. Kotlin twin in `redactStrapLogPii`.
-        out = out.replacingOccurrences(
-            of: "oura-([A-Za-z0-9]{3})[A-Za-z0-9-]{3,}(-noop)",
-            with: "oura-$1…$2", options: .regularExpression)
-        out = out.replacingOccurrences(
-            of: "oura-([A-Za-z0-9]{3})[A-Za-z0-9-]{3,}",
-            with: "oura-$1…", options: .regularExpression)
+        Self.ouraNoopIdRule.apply(to: &out)
+        Self.ouraIdRule.apply(to: &out)
         // The account holder's NAME, as WHOOP writes it into the advertised local name. WHOOP names a
         // strap "<FirstName>'s Whoop" by default and the scan path logs that name on every discovery, so
         // the shareable log (#445) we ask people to attach to public issues carried a real person's name.
@@ -1181,9 +1229,7 @@ public final class LiveState: ObservableObject {
         // "Ryan". A multi-token rule cannot tell a name from the surrounding log text and would swallow
         // "Discovered" with it. A fully custom name with no possessive stays a known gap. Kotlin twin in
         // `redactStrapLogPii` as `PII_DEVICE_NAME_RE`.
-        out = out.replacingOccurrences(
-            of: "[\\p{L}\\p{N}_.\\-]+(['\u{2019}]s\\s+(?i:whoop))",
-            with: "<name>$1", options: .regularExpression)
+        Self.possessiveNameRule.apply(to: &out)
         return out
     }
 

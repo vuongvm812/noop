@@ -243,6 +243,8 @@ final class AppModel: ObservableObject {
     @Published var bpm: Int?
     private var hrWindow: [(t: Date, v: Double)] = []
     private var hrCancellables = Set<AnyCancellable>()
+    /// The post-offload refresh waiting for the offload to finish.
+    private var postOffloadRefreshWait: Task<Void, Never>?
     /// Drives the READ spine off the registry's active device (#814 HIGH-1). A Devices-screen
     /// switch/remove/re-add calls `registry.setActive` DIRECTLY (not through `registerDevice`), so without
     /// this subscription the reads stayed pinned to whatever id was active at wiring time for the whole
@@ -435,7 +437,7 @@ final class AppModel: ObservableObject {
             .sink { [weak self] _ in
                 // Judged here, not inside the Task, which could run after the manual sync has moved on.
                 guard self?.manualRecomputeCoversRefresh != true else { return }
-                Task { [weak self] in await self?.refreshAfterCompletedBackfill() }
+                self?.schedulePostOffloadRefresh()
             }
             .store(in: &hrCancellables)
 
@@ -747,7 +749,9 @@ final class AppModel: ObservableObject {
         await intelligence.runSleepWearRescoreIfNeeded()
         // A pass already running here holds the owed mark itself and settles it when it finishes; forcing
         // another would only queue a second full pass behind it.
-        guard RescoreBackgroundScheduler.isRescoreOwed, !intelligence.computing else { return }
+        // A post-offload refresh still waiting for the offload runs the pass itself; the owed mark stays.
+        guard RescoreBackgroundScheduler.isRescoreOwed, !intelligence.computing,
+              postOffloadRefreshWait == nil else { return }
         // #2238: force only when the debt is UNPROVEN — an interrupted pass, whose watermark was
         // deliberately never advanced. A pass that COMPLETED and was merely outvoted by a token recorded
         // mid-pass did advance it, so asking the fingerprint is a real question with a real answer, and a
@@ -771,6 +775,38 @@ final class AppModel: ObservableObject {
         // exist. The bridge coalesces a call that lands during an in-flight write-back.
         await healthWriteBack?()
         #endif
+    }
+
+    /// Run the post-offload refresh once the offload is really over, so it does not compete with the next
+    /// session of an auto-continue burst for the main actor and the database. A request already waiting
+    /// covers this one. See `PostOffloadRefreshPolicy` for the bound.
+    private func schedulePostOffloadRefresh() {
+        guard postOffloadRefreshWait == nil else { return }
+        postOffloadRefreshWait = Task { [weak self] in
+            let start = Date()
+            var deferred = false
+            while let self, !PostOffloadRefreshPolicy.shouldRun(
+                backfilling: self.live.backfilling, continuationPending: self.live.autoContinuePending,
+                waitedSeconds: Date().timeIntervalSince(start)) {
+                if !deferred {
+                    deferred = true
+                    self.live.append(log: AppModel.stamped("Backfill: dashboard refresh waits for the offload to finish"))
+                }
+                // #1538: a process suspended or killed while waiting must still owe the re-score.
+                if RescoreBackgroundScheduler.isBackgrounded, !RescoreBackgroundScheduler.isRescoreOwed {
+                    RescoreBackgroundScheduler.markRescoreOwed()
+                    RescoreBackgroundScheduler.schedule()
+                }
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+            guard let self else { return }
+            self.postOffloadRefreshWait = nil
+            if deferred {
+                self.live.append(log: AppModel.stamped(
+                    "Backfill: deferred dashboard refresh starting after \(Int(Date().timeIntervalSince(start))) s"))
+            }
+            await self.refreshAfterCompletedBackfill()
+        }
     }
 
     /// `skipIfUnchanged` and `triggerLabel` go to `analyzeRecent`; a WHOOP offload keeps the defaults.

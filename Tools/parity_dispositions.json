@@ -2037,6 +2037,46 @@
       "identity_sha256": "b9ebb1d976887784928d5c3275fb5ce7aa72f4a1e1e51b96538e91204c01b4c7",
       "issue": "vuongvm812/noop#139",
       "reason": "rsaWindowS configured the R-R peak picker, which is replaced on both platforms by the Lomb-Scargle estimator in RespRateEstimator. Nothing reads it any more, so both twins are deleted."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopProtocol/Sources/WhoopProtocol/HistoricalMeta.swift::classifyHistoricalMeta/2#1",
+      "identity_sha256": "32d89390accfe42d413e8caa98d0fa276c6ee261b1c2122277649148189f9015",
+      "rationale": "Apple offload hot-path shortcut: reads the type byte before paying for a full parse. Same result as the paired one-argument classifier, so Android behaviour is unaffected and its parser is not changed here."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopProtocol/Sources/WhoopProtocol/HistoricalStreams.swift::rejectedHistoricalRecords/3#1",
+      "identity_sha256": "9fa66fca2a1608076d925d5292c0a92548f4158f903e25077da99cc0e89dd0a3",
+      "rationale": "The existing reject classifier gained an optional already-parsed input so the Apple offload decodes each frame once. The selection rule is unchanged and still matches the Kotlin function."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/Cursors.swift::writeCursor/3#1",
+      "identity_sha256": "cb1c8818fb6f11cdfd3d56b7f8fd8db13571ebf0d36bb8eb36156867a34ab88c",
+      "rationale": "GRDB helper that writes a cursor inside a caller-owned transaction, for the Apple offload ack path. The stored SQL and values are unchanged."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/StreamStore.swift::insert/4#1",
+      "identity_sha256": "527262e65fc4ec58f500e818b53f9244159c0eccc27e9141bc66c72337604660",
+      "rationale": "GRDB entry point committing a chunk and its strap-trim cursor in one transaction, to shorten the Apple ack path. Rows and cursor values are identical to the two-call form Android keeps."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/StreamStore.swift::insert/9#1",
+      "identity_sha256": "54c50b2cb0582fdbd76dd936b7ac5a68dd1d80302ed5922ce9b5143f00b426dc",
+      "rationale": "Internal GRDB overload behind the public insert, which gained the optional cursor argument for the one-transaction Apple offload write. No stored value changes."
     }
   ]
 }

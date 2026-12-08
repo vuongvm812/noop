@@ -3,12 +3,13 @@ import GRDB
 
 extension WhoopStore {
     public func setCursor(_ name: String, _ value: Int) async throws {
-        try syncWrite { db in
-            try db.execute(sql: """
-                INSERT INTO cursors (name, value) VALUES (?, ?)
-                ON CONFLICT(name) DO UPDATE SET value = excluded.value
-                """, arguments: [name, value])
-        }
+        try syncWrite { db in try Self.writeCursor(db, name, value) }
+    }
+    static func writeCursor(_ db: Database, _ name: String, _ value: Int) throws {
+        try db.execute(sql: """
+            INSERT INTO cursors (name, value) VALUES (?, ?)
+            ON CONFLICT(name) DO UPDATE SET value = excluded.value
+            """, arguments: [name, value])
     }
     public func cursor(_ name: String) async throws -> Int? {
         try syncRead { db in
