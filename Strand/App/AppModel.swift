@@ -105,8 +105,8 @@ final class AppModel: ObservableObject {
     /// CoreLocation (#524) , the Apple analogue of Android's `GpsSession` + foreground `LocationManager`.
     /// Fails safe: on a Mac with no GPS, or when location permission is denied, it records nothing and
     /// the session still banks HR + Effort without a route. Observed by the live workout card for live
-    /// distance/pace; its final route is persisted on End via `RouteStore`, keyed by the saved row's
-    /// natural key (the shared `WorkoutRow` has no route column on Apple). Default behaviour is opt-in by
+    /// distance/pace; its final route is persisted on End to the saved row's route columns, keyed by the
+    /// row's natural key (`WorkoutRow` itself does not carry the route). Default behaviour is opt-in by
     /// sport: it only arms for a `WorkoutCatalog.Sport.isDistanceSport`, and only actually captures once
     /// the user grants When-In-Use location.
     let gpsRecorder = GpsWorkoutRecorder()
@@ -398,7 +398,8 @@ final class AppModel: ObservableObject {
         // `disarmPending` latches exactly that dropped write, so this stays a no-op for the many users who
         // never armed one (re-running unconditionally would put a DISABLE_ALARM on every connect).
         live.$connectSettled.dropFirst().sink { [weak self] _ in
-            guard let self, self.behavior.smartAlarmEnabled || self.ble.disarmPending else { return }
+            guard let self, self.behavior.smartAlarmEnabled || self.ble.disarmPending
+                    || UserDefaults.standard.bool(forKey: DataBackup.smartAlarmDisarmPendingKey) else { return }
             self.applySmartAlarm()
         }.store(in: &hrCancellables)
         // The firmware alarm is a single absolute instant with no recurrence, and was re-armed ONLY on
@@ -406,6 +407,8 @@ final class AppModel: ObservableObject {
         // fire once and never re-arm , silent from day two. Re-arm daily so an always-on session keeps
         // waking the user.
         scheduleDailySmartAlarmRearm()
+        // A restored (or re-installed) "wind-down on" has nothing scheduled: only its setters schedule.
+        WindDownNudge.rescheduleFromStoredPreferences()
         // Re-apply "Continuous HRV capture" on every (re)bond: if on, the strap should hold the dense
         // realtime stream armed even with no Live screen open, so it banks beat-to-beat R-R 24/7 for
         // better overnight HRV/recovery/sleep. The BLE reconciler arms it on the off→on edge; pushing it
@@ -441,10 +444,7 @@ final class AppModel: ObservableObject {
             }
             .store(in: &hrCancellables)
 
-        moments = (UserDefaults.standard.array(forKey: "moments") as? [Double] ?? [])
-            .map { Date(timeIntervalSince1970: $0) }
-        sleepMarks = (UserDefaults.standard.array(forKey: "sleepMarks") as? [Double] ?? [])
-            .map { Date(timeIntervalSince1970: $0) }
+        Task { await loadMarks() }
         // Rehydrate a manual workout that was in flight when iOS killed the app, so it can still be ended
         // + saved on relaunch (#529). Restored here alongside the other UserDefaults-backed state.
         rehydrateActiveWorkout()
@@ -1084,7 +1084,7 @@ final class AppModel: ObservableObject {
                 hrSamples: samples.count, durationSec: Int(elapsed),
                 gpsPoints: wasGps ? gpsRecorder.pointCount : nil))
             // Drop the route too: keeping a polyline for a session that was never saved would orphan it in
-            // RouteStore under a natural key no row claims.
+            // the database under a natural key no row claims.
             lastWorkout = nil
             return
         }
@@ -1120,12 +1120,9 @@ final class AppModel: ObservableObject {
             sport: w.sport, source: "manual", durationS: w.elapsed(at: end),
             energyKcal: kcal > 0 ? kcal : nil, avgHr: avg, maxHr: peak, strain: strain,
             // GPS distance rides the shared row so the Workouts list / detail show it like any other
-            // distance workout; the polyline itself is persisted alongside in RouteStore (the shared
-            // WorkoutRow has no route column on Apple). Only a real route sets distance , honest ",".
+            // distance workout; the polyline goes to the row's route column below. Only a real route
+            // sets distance , honest ",".
             distanceM: route?.distanceM, zonesJSON: nil, notes: nil, steps: nil)
-        // Persist the route polyline under the row's natural key so WorkoutDetailView can draw it. On
-        // device only; mirrors the moments / sleepMarks UserDefaults persistence. (#524)
-        if let route { RouteStore.store(route, startTs: startTs, sport: w.sport) }
         lastWorkout = row
         // Workouts & GPS test mode: one session-end summary tagged `.workouts` (the lastSessionSummary readout
         // source) carrying the captured HR window size, the duration, and the accepted GPS point count, so the
@@ -1140,6 +1137,14 @@ final class AppModel: ObservableObject {
             guard let self else { return }
             if let store = await self.repo.storeHandle() {
                 _ = try? await store.upsertWorkouts([row], deviceId: self.deviceId)
+                // After the row, so the route lands on it. On device only. (#524)
+                if let route {
+                    do {
+                        try await store.setWorkoutRoutes([route.stored(startTs: row.startTs, sport: row.sport)])
+                    } catch {
+                        self.live.append(log: "Workout: saving the GPS route FAILED: \(error)")
+                    }
+                }
                 await self.repo.refresh()
             }
         }
@@ -2200,7 +2205,7 @@ final class AppModel: ObservableObject {
     func applySmartAlarm() {
         let overrides = WindDownNudge.perDayWakeOverrides
         guard behavior.smartAlarmEnabled else {
-            ble.disableStrapAlarm()
+            disarmSmartAlarm()
             Self.cancelSmartAlarmBackupNotification()
             return
         }
@@ -2209,7 +2214,7 @@ final class AppModel: ObservableObject {
                                                  overrides: overrides) else {
             // No enabled weekday in the next week (only possible from a corrupted set) , disarm rather
             // than arm a misleading time the user never asked for.
-            ble.disableStrapAlarm()
+            disarmSmartAlarm()
             Self.cancelSmartAlarmBackupNotification()
             return
         }
@@ -2223,6 +2228,14 @@ final class AppModel: ObservableObject {
                                                   log: { [weak self] line in
                                                       Task { @MainActor in self?.live.append(log: line) }
                                                   })
+    }
+
+    private func disarmSmartAlarm() {
+        ble.disableStrapAlarm()
+        // Not pending means the command went out, which settles a disarm a restore asked for.
+        if !ble.disarmPending {
+            UserDefaults.standard.removeObject(forKey: DataBackup.smartAlarmDisarmPendingKey)
+        }
     }
 
     /// Compute the next fire date for the smart alarm, honouring the weekday selection.
@@ -2341,6 +2354,34 @@ final class AppModel: ObservableObject {
         return !fmt.contains("a")
     }
 
+    /// The stored moments and sleep marks. Marks made while the store was still opening are kept.
+    private func loadMarks() async {
+        guard let store = await repo.storeHandle() else { return }
+        func merged(_ stored: [Int], _ live: [Date]) -> [Date] {
+            let have = Set(stored)
+            let added = live.filter { !have.contains(Int($0.timeIntervalSince1970)) }
+            return (stored.map { Date(timeIntervalSince1970: TimeInterval($0)) } + added).sorted()
+        }
+        moments = merged((try? await store.marks(.moment)) ?? [], moments)
+        sleepMarks = merged((try? await store.marks(.sleepMark)) ?? [], sleepMarks)
+    }
+
+    private func storeMark(_ kind: MarkKind, at date: Date) {
+        Task { [weak self] in
+            guard let store = await self?.repo.storeHandle() else { return }
+            try? await store.addMark(kind, ts: Int(date.timeIntervalSince1970))
+        }
+    }
+
+    /// Forget every marked moment.
+    func clearMoments() {
+        moments.removeAll()
+        Task { [weak self] in
+            guard let store = await self?.repo.storeHandle() else { return }
+            try? await store.clearMarks(.moment)
+        }
+    }
+
     /// Record a "moment" (double-tap marker) with a confirming buzz.
     func markMoment() { markMoment(at: Date()) }
 
@@ -2348,8 +2389,7 @@ final class AppModel: ObservableObject {
     /// invocation time even though the app only drains the queue later when it becomes active).
     func markMoment(at date: Date) {
         moments.append(date)
-        if moments.count > 500 { moments.removeFirst(moments.count - 500) }
-        UserDefaults.standard.set(moments.map(\.timeIntervalSince1970), forKey: "moments")
+        storeMark(.moment, at: date)
         buzz(loops: 1)
         live.append(log: "Moment marked")
     }
@@ -2361,8 +2401,7 @@ final class AppModel: ObservableObject {
     func markSleep() { markSleep(at: Date()) }
     func markSleep(at date: Date) {
         sleepMarks.append(date)
-        if sleepMarks.count > 500 { sleepMarks.removeFirst(sleepMarks.count - 500) }
-        UserDefaults.standard.set(sleepMarks.map(\.timeIntervalSince1970), forKey: "sleepMarks")
+        storeMark(.sleepMark, at: date)
         buzz(loops: 1)
         let hhmm = DateFormatter()
         hhmm.locale = Locale(identifier: "en_US_POSIX")
@@ -2373,7 +2412,7 @@ final class AppModel: ObservableObject {
         // same row when the user taps a button). A physical double-tap can't choose bedtime vs wake, so
         // it defaults to `.bedtime` , the boundary the gesture most naturally marks. Idempotent by
         // (deviceId, day, key) through the repo's live store handle: no new Repository API, no schema
-        // change. The UserDefaults list + buzz + freetext log line above are unchanged.
+        // change. The stored mark list + buzz + freetext log line above are unchanged.
         let mark = SleepMark(type: .bedtime, at: date)
         Task { [weak self] in
             guard let self, let store = await self.repo.storeHandle() else { return }

@@ -5,10 +5,35 @@ import WhoopProtocol
 /// OpenWhoop persistence library — decoded streams are durable; raw frames are a
 /// transient, compressed, prunable outbox. Built on GRDB/SQLite.
 public enum WhoopStoreInfo {
-    /// The store schema-version marker, bumped per migration. Surfaced in the backup manifest (#1410) so an
+    /// The number of the newest registered GRDB migration. Surfaced in the backup manifest (#1410) so an
     /// export records the platform's schema version (a platform-scoped indicator — Android reports its Room
-    /// version independently; the two numbering schemes are not expected to match).
-    public static let schemaVersion = 18
+    /// version independently; the two numbering schemes are not expected to match). Pinned to the migrator
+    /// by `UserDataStoreTests`.
+    public static let schemaVersion = 51
+
+    /// Identifier of the newest registered GRDB migration: the schema identity a backup manifest records.
+    public static var schemaId: String { WhoopStore.makeMigrator().migrations.last ?? "" }
+
+    /// Whether the database file at `path` was written by a newer build. A file that cannot be read, or
+    /// that carries no migration bookkeeping, is not "newer": the other restore gates judge those.
+    public static func isNewerSchema(databaseAt path: String) -> Bool {
+        func applied(readonly: Bool) throws -> [String] {
+            var config = Configuration()
+            config.readonly = readonly
+            return try DatabaseQueue(path: path, configuration: config).read { db in
+                try db.tableExists("grdb_migrations")
+                    ? String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations") : []
+            }
+        }
+        // A checkpointed WAL file without its -shm cannot be opened read-only (#18).
+        let identifiers = (try? applied(readonly: true)) ?? (try? applied(readonly: false)) ?? []
+        return isNewerSchema(appliedMigrations: identifiers)
+    }
+
+    /// Whether a database that applied `identifiers` was written by a newer build than this one.
+    public static func isNewerSchema(appliedMigrations identifiers: [String]) -> Bool {
+        !Set(identifiers).isSubset(of: Set(WhoopStore.makeMigrator().migrations))
+    }
 }
 
 /// Serializes `DatabasePool` creation + migration so two concurrent opens of the SAME file can never

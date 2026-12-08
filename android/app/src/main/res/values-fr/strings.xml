@@ -5137,4 +5137,5 @@
     <string name="auto_factor_effect_abs_higher">‘%1$s’ vs ‘%2$s’ : %3$s était %4$s plus élevé (moy. %5$d vs %6$d, n=%7$d vs %8$d).</string>
     <string name="auto_factor_effect_abs_lower">‘%1$s’ vs ‘%2$s’ : %3$s était %4$s plus bas (moy. %5$d vs %6$d, n=%7$d vs %8$d).</string>
     <string name="what_affects_today_line">%1$s → %2$s %3$s %4$s</string>
+    <string name="backup_newer_schema">Cette sauvegarde a été créée avec une version plus récente de NOOP et ne peut pas être restaurée ici. Mettez NOOP à jour, puis restaurez-la à nouveau. Vos données actuelles n\'ont pas été modifiées.</string>
 </resources>

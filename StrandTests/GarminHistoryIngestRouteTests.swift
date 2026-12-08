@@ -34,10 +34,6 @@ final class GarminHistoryIngestRouteTests: XCTestCase {
     /// End to end: a watch ACTIVITY file goes through `ingest`, and the route is readable under the stored
     /// row's natural key, which is the lookup `WorkoutDetailView` makes.
     func testIngestedActivityStoresItsRouteUnderTheRowKey() async throws {
-        let suite = "GarminHistoryIngestRouteTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-
         let startTs = 1_760_000_000, endTs = 1_760_001_800
         let bytes = [UInt8](RouteExporter.buildFit(route: thames, startTs: startTs, endTs: endTs, sport: "run",
                                                    avgHr: 150, maxHr: 172))
@@ -47,12 +43,13 @@ final class GarminHistoryIngestRouteTests: XCTestCase {
         let store = try await WhoopStore.inMemory()
 
         let stored = await GarminHistoryIngest.ingest(file, deviceId: "garmin-test", store: store,
-                                                      routeDefaults: defaults, log: { _ in })
+                                                      log: { _ in })
         XCTAssertTrue(stored)
 
         let rows = try await store.workouts(deviceId: "garmin-test", from: startTs - 60, to: endTs + 60, limit: 10)
         let row = try XCTUnwrap(rows.first)
-        let route = try XCTUnwrap(RouteStore.load(startTs: row.startTs, sport: row.sport, from: defaults))
+        let found = try await store.workoutRoute(startTs: row.startTs, sport: row.sport)
+        let route = try XCTUnwrap(found)
         let decoded = RouteMath.decode(route.polyline)
         XCTAssertEqual(decoded.count, thames.count)
         for (got, want) in zip(decoded, thames) {
@@ -62,17 +59,16 @@ final class GarminHistoryIngestRouteTests: XCTestCase {
     }
 
     func testIngestedActivityWithoutGpsStoresNoRoute() async throws {
-        let suite = "GarminHistoryIngestRouteTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-
         let bytes = [UInt8](RouteExporter.buildFit(route: [thames[0]], startTs: 1_760_000_000,
                                                    endTs: 1_760_001_800, sport: "run"))
         let key = GarminSyncFileKey(fileIndex: 4, dataType: 128, subType: GarminFitFileType.activity.rawValue,
                                     fileNumber: 8, garminTimestamp: 1_000_000_100, size: UInt32(bytes.count))
         let store = try await WhoopStore.inMemory()
         _ = await GarminHistoryIngest.ingest(GarminDownloadedFile(key: key, bytes: bytes, resumedFrom: nil, typeName: nil),
-                                             deviceId: "garmin-test", store: store, routeDefaults: defaults, log: { _ in })
-        XCTAssertTrue(RouteStore.loadMap(from: defaults).isEmpty)
+                                             deviceId: "garmin-test", store: store, log: { _ in })
+        let rows = try await store.workouts(deviceId: "garmin-test", from: 0, to: Int.max / 2, limit: 10)
+        let row = try XCTUnwrap(rows.first)
+        let route = try await store.workoutRoute(startTs: row.startTs, sport: row.sport)
+        XCTAssertNil(route)
     }
 }

@@ -28,7 +28,7 @@ final class DismissedSleepDedupInteractionTests: XCTestCase {
         // drifted onset, still overlapping the tombstone.
         let nightA = session(start: 100_000, end: 128_000)
         let nightBReDetected = session(start: 200_500, end: 228_000)   // drifted 500s from the deleted onset
-        let tombstones = DismissedSleepSpans.windows(from: [DismissedSleepSpans.token(startTs: 200_000, endTs: 228_000)])
+        let tombstones = DismissedSleepSpans.windows(from: ["200000:228000"])
 
         // STEP 1 (engine guard): B is suppressed, A survives.
         let survivors = kept([nightA, nightBReDetected], dismissed: tombstones)
@@ -54,13 +54,13 @@ final class DismissedSleepDedupInteractionTests: XCTestCase {
         // The undo / "allow re-detection" escape hatch: once the tombstone is gone, the re-detected night
         // is banked normally on the next analyze pass.
         let nightBReDetected = session(start: 200_500, end: 228_000)
-        var tokens = [DismissedSleepSpans.token(startTs: 200_000, endTs: 228_000)]
+        var tokens = ["200000:228000"]
 
         // While tombstoned: suppressed.
         XCTAssertTrue(kept([nightBReDetected], dismissed: DismissedSleepSpans.windows(from: tokens)).isEmpty)
 
         // Remove the tombstone (undo) → re-admitted.
-        tokens = DismissedSleepSpans.removing(startTs: 200_000, endTs: 228_000, from: tokens)
+        tokens = []
         XCTAssertEqual(kept([nightBReDetected], dismissed: DismissedSleepSpans.windows(from: tokens)).map(\.startTs),
                        [nightBReDetected.startTs], "lifting the tombstone re-admits the night")
     }

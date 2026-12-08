@@ -5013,4 +5013,5 @@
     <string name="auto_factor_effect_abs_higher">‘%1$s’ so với ‘%2$s’: %3$s cao hơn %4$s (TB %5$d so với %6$d, n=%7$d so với %8$d).</string>
     <string name="auto_factor_effect_abs_lower">‘%1$s’ so với ‘%2$s’: %3$s thấp hơn %4$s (TB %5$d so với %6$d, n=%7$d so với %8$d).</string>
     <string name="what_affects_today_line">%1$s → %2$s %3$s %4$s</string>
+    <string name="backup_newer_schema">Bản sao lưu này được tạo bởi phiên bản NOOP mới hơn nên không thể khôi phục tại đây. Hãy cập nhật NOOP rồi khôi phục lại. Dữ liệu hiện tại của bạn không bị thay đổi.</string>
 </resources>

@@ -677,7 +677,7 @@ final class HealthKitBridge: ObservableObject {
         // imports these from a static Health export and Android reads them from Health Connect; iOS now
         // reads them live on-device too, so the platforms reach parity. ON-DEVICE ONLY: this is a plain
         // HealthKit read of workouts NOOP did NOT author, never any cloud/3rd-party API. (#835)
-        let workoutRows = await collectWorkouts(start: start, end: end)
+        let (workoutRows, workoutRoutes) = await collectWorkouts(start: start, end: end)
 
         // Persist all the apple-health rows AND write back, advancing lastSync only when the WHOLE
         // round-trip succeeds. The three read-side upserts used to be swallowed by `try?`, so a failed
@@ -689,6 +689,7 @@ final class HealthKitBridge: ObservableObject {
             try await store.upsertDailyMetrics(dmRows, deviceId: appleDeviceId)
             try await store.upsertMetricSeries(points, deviceId: appleDeviceId)
             if !workoutRows.isEmpty { try await store.upsertWorkouts(workoutRows, deviceId: appleDeviceId) }
+            if !workoutRoutes.isEmpty { try await store.setWorkoutRoutes(workoutRoutes) }
             // Imported water (#949) goes to the hydration source, not apple-health, because the hydration
             // screen is what reads it. Every day in the window is written — including the ones with no
             // water at all, as 0 — so deleting a drink in the source app takes it away here on the next
@@ -1419,10 +1420,13 @@ final class HealthKitBridge: ObservableObject {
             (key: k, parts: rows.sorted { $0.sport < $1.sport }.map(workoutContentPart))
         }
         let items = await Task.detached(priority: .utility) {
-            plan.map { entry in
-                HealthWritebackLedger.Item(key: entry.key,
-                                           content: entry.parts.map(Self.workoutContent).joined(separator: ";"))
+            var items: [HealthWritebackLedger.Item] = []
+            for entry in plan {
+                var contents: [String] = []
+                for part in entry.parts { contents.append(await Self.workoutContent(part, store: whoopStore)) }
+                items.append(HealthWritebackLedger.Item(key: entry.key, content: contents.joined(separator: ";")))
             }
+            return items
         }.value
         let generation = ledgerGeneration
         var written = ledger(.workouts)
@@ -1469,10 +1473,12 @@ final class HealthKitBridge: ObservableObject {
                                   wantsRoute: distanceType != nil && granted(HKSeriesType.workoutRoute()))
     }
 
-    private nonisolated static func workoutContent(_ part: WorkoutContentPart) -> String {
+    private nonisolated static func workoutContent(_ part: WorkoutContentPart,
+                                                   store: WhoopStore) async -> String {
         var route = ""
         if part.wantsRoute,
-           let loaded = RouteStore.loadWithPoints(startTs: part.startTs, sport: part.sport),
+           let stored = try? await store.workoutRoute(startTs: part.startTs, sport: part.sport),
+           case let loaded = WorkoutRoute(stored: stored),
            !loaded.polyline.isEmpty, loaded.hasExportableMeasurements, let points = loaded.points {
             route = points.map { "\($0.tMs),\($0.lat),\($0.lon),\($0.accuracyM)" }.joined(separator: " ")
         }
@@ -1513,12 +1519,13 @@ final class HealthKitBridge: ObservableObject {
             if workout == nil { complete = false }
 
             // #2340: workout route write-back. Load the encoded polyline and its original point
-            // measurements from the Apple-only side-store and attach them to the finished workout.
+            // measurements from the workout row and attach them to the finished workout.
             // We only do this if the workout type supports a distance (GPS) route.
             if let workout,
                Self.distanceTypeId(forSport: row.sport) != nil,
                store.authorizationStatus(for: HKSeriesType.workoutRoute()) == .sharingAuthorized,
-               let route = RouteStore.loadWithPoints(startTs: row.startTs, sport: row.sport),
+               let stored = await repo.workoutRoute(startTs: row.startTs, sport: row.sport),
+               case let route = WorkoutRoute(stored: stored),
                !route.polyline.isEmpty,
                route.hasExportableMeasurements,
                let points = route.points {
@@ -1812,7 +1819,7 @@ final class HealthKitBridge: ObservableObject {
         }
     }
 
-    private func collectWorkouts(start: Date, end: Date) async -> [WorkoutRow] {
+    private func collectWorkouts(start: Date, end: Date) async -> (rows: [WorkoutRow], routes: [StoredRoute]) {
         let predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
             HKQuery.predicateForSamples(withStart: start, end: end, options: .strictStartDate),
             Self.notNoopAuthored,
@@ -1832,25 +1839,20 @@ final class HealthKitBridge: ObservableObject {
         }
         // #1205: fetch and store GPS routes for each workout. Best-effort — a route read failure
         // (permission not granted, no route data, HealthKit error) leaves the workout intact with
-        // no map, which is exactly the pre-change behaviour. Stored via RouteStore under the same
-        // (startTs, sport) key WorkoutDetailView loads from, so no UI change is needed.
-        // Collected first and written ONCE. `RouteStore.store` rewrites the entire capped map on every
-        // call, which is right for the recorder's single call at workout end but quadratic here: a
-        // 500-workout first import would decode and re-encode a 400-entry map 500 times, on the order of
-        // a gigabyte of JSON through UserDefaults. `storeAll` applies the same eviction, once.
-        var importedRoutes: [(route: WorkoutRoute, startTs: Int, sport: String)] = []
+        // no map, which is exactly the pre-change behaviour. Stored under the same (startTs, sport) key
+        // WorkoutDetailView loads from; the caller writes them once the rows are stored.
+        var importedRoutes: [StoredRoute] = []
         for workout in workoutsAndRows {
             if let route = await Self.fetchWorkoutRoute(for: workout, store: store),
                route.count >= 2 {
                 let latLngs = route.map { RouteMath.LatLng($0.lat, $0.lon) }
                 let polyline = RouteMath.encode(latLngs)
                 let distanceM = RouteMath.totalMeters(latLngs)
-                importedRoutes.append((WorkoutRoute(polyline: polyline, distanceM: distanceM, points: route),
-                                       Int(workout.startDate.timeIntervalSince1970),
-                                       Self.sportName(workout.workoutActivityType)))
+                importedRoutes.append(WorkoutRoute(polyline: polyline, distanceM: distanceM, points: route)
+                    .stored(startTs: Int(workout.startDate.timeIntervalSince1970),
+                            sport: Self.sportName(workout.workoutActivityType)))
             }
         }
-        RouteStore.storeAll(importedRoutes)
         let profile = repo.strainProfile
         var rows: [WorkoutRow] = []
         rows.reserveCapacity(workoutsAndRows.count)
@@ -1910,7 +1912,7 @@ final class HealthKitBridge: ObservableObject {
                 distanceM: workout.totalDistance?.doubleValue(for: .meter()),
                 zonesJSON: nil, notes: nil, steps: steps))
         }
-        return rows
+        return (rows, importedRoutes)
     }
 
     /// Beats an imported workout must carry before its EFFORT is scored.

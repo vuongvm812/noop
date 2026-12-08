@@ -1,4 +1,5 @@
 import XCTest
+import WhoopStore
 @testable import Strand
 
 /// Pins the pure caffeine half-life decay math + the honesty rules of the active estimate (#526). All
@@ -105,12 +106,11 @@ final class CaffeineDecayTests: XCTestCase {
         XCTAssertEqual(est.hoursSinceMostRecentActive!, 1.0, accuracy: 1e-6)
     }
 
-    // MARK: - Store (UserDefaults-backed, opt-in, sanitising)
+    // MARK: - Store (database-backed, opt-in, sanitising)
 
     @MainActor
     private func freshStore(now: Date) -> CaffeineLogStore {
-        let suite = UserDefaults(suiteName: "caffeine.test.\(UUID().uuidString)")!
-        return CaffeineLogStore(defaults: suite, now: { now })
+        return CaffeineLogStore(now: { now })
     }
 
     @MainActor
@@ -141,15 +141,18 @@ final class CaffeineDecayTests: XCTestCase {
     }
 
     @MainActor
-    func testStorePrunesOldIntakesOnLoad() {
+    func testStoreLoadsTheRecentWindowAndKeepsOlderRows() async throws {
         let now = Date(timeIntervalSince1970: 1_000_000)
-        let suite = UserDefaults(suiteName: "caffeine.test.\(UUID().uuidString)")!
-        let writer = CaffeineLogStore(defaults: suite, now: { now })
-        writer.log(at: now.addingTimeInterval(-100 * 3600), mg: 100)   // older than retention
-        writer.log(at: now, mg: 100)
-        // A fresh store over the same suite prunes the stale one on load.
-        let reader = CaffeineLogStore(defaults: suite, now: { now })
+        let database = try await WhoopStore.inMemory()
+        let writer = CaffeineLogStore(now: { now })
+        writer.log(at: now.addingTimeInterval(-100 * 3600), mg: 100)   // older than the window
+        writer.log(at: now, mg: 100)                                   // both logged before the store opened
+        await writer.attach(database)
+        let reader = CaffeineLogStore(now: { now })
+        await reader.attach(database)
         XCTAssertEqual(reader.intakes.count, 1)
+        let stored = try await database.caffeineIntakes(since: 0)
+        XCTAssertEqual(stored.count, 2, "an old intake stays in the database, so a backup carries it")
     }
 
     @MainActor

@@ -58,7 +58,7 @@ struct WorkoutDetailView: View {
     /// not intense enough or the strap did not record enough post-workout coverage.
     @State private var heartRateRecovery: HeartRateRecovery.Result?
 
-    /// The GPS route captured for this session on-device (#524), if any. Decoded from `RouteStore` by the
+    /// The GPS route captured for this session on-device (#524), if any. Decoded from the workout row by the
     /// row's natural key. nil = no route was recorded (honest — the map only shows when points exist).
     @State private var route: [RouteMath.LatLng] = []
 
@@ -131,14 +131,11 @@ struct WorkoutDetailView: View {
     // MARK: - Load
 
     private func load() async {
-        // #524: the GPS route, if this session recorded one on-device. A cheap UserDefaults read keyed
-        // by the row's natural key (startTs + sport); decoded to points only when ≥2 were captured so the
-        // map only ever draws a real route.
-        let routePoints: [RouteMath.LatLng] = {
-            guard let r = RouteStore.load(startTs: row.startTs, sport: row.sport) else { return [] }
-            let pts = RouteMath.decode(r.polyline)
-            return pts.count >= 2 ? pts : []
-        }()
+        // #524: the GPS route, if this session recorded one on-device. Decoded to points only when ≥2 were
+        // captured so the map only ever draws a real route.
+        let stored = await repo.workoutRoute(startTs: row.startTs, sport: row.sport)
+        let decoded = RouteMath.decode(stored?.polyline ?? "")
+        let routePoints = decoded.count >= 2 ? decoded : []
 
         // HR curve over the exact session window — a finer bucket than the 24h chart so a short run
         // still reads as a curve, not a handful of points.

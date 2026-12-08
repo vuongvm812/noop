@@ -1,10 +1,11 @@
 import XCTest
 import Foundation
+import WhoopStore
 @testable import Strand
 
 /// Pins the Apple GPS workout recorder's pure pieces (#524): distance accumulation, the precision-5
 /// polyline codec (which must round-trip AND match Android `RouteMath` byte-for-byte so a route is
-/// cross-platform), the untrusted-fix `TrackFilter` gate, and the on-device `RouteStore` round-trip.
+/// cross-platform), the untrusted-fix `TrackFilter` gate, and the stored-route round-trip.
 /// All pure / UserDefaults-backed — no CoreLocation — so they run headless, mirroring the Android
 /// `RouteMathTest` case for case.
 final class GpsRouteMathTests: XCTestCase {
@@ -137,8 +138,6 @@ final class GpsRouteMathTests: XCTestCase {
         XCTAssertNil(TrackFilter().accept(fix(0, 200, acc: 5, t: 0)))      // lon > 180
     }
 
-    // MARK: - RouteStore (on-device side-store round-trip)
-
     private func freshDefaults() -> UserDefaults {
         let name = "test.workoutRoutes.\(UUID().uuidString)"
         let d = UserDefaults(suiteName: name)!
@@ -146,51 +145,43 @@ final class GpsRouteMathTests: XCTestCase {
         return d
     }
 
-    func testRouteStoreRoundTrip() {
-        let defaults = freshDefaults()
-        XCTAssertNil(RouteStore.load(startTs: 1_700_000_000, sport: "Running", from: defaults))
-        let route = WorkoutRoute(polyline: RouteMath.encode([a, b]),
-                                 distanceM: RouteMath.totalMeters([a, b]))
-        RouteStore.store(route, startTs: 1_700_000_000, sport: "Running", into: defaults)
-        XCTAssertEqual(RouteStore.load(startTs: 1_700_000_000, sport: "Running", from: defaults), route)
-        // Removing it leaves no orphan.
-        RouteStore.remove(startTs: 1_700_000_000, sport: "Running", from: defaults)
-        XCTAssertNil(RouteStore.load(startTs: 1_700_000_000, sport: "Running", from: defaults))
-    }
+    // MARK: - The stored route
 
-    func testRouteStorePreservesOriginalPointMeasurements() {
-        let defaults = freshDefaults()
+    func testStoredRouteKeepsOriginalPointMeasurements() async throws {
         let points = [
             WorkoutRoutePoint(lat: a.lat, lon: a.lon, accuracyM: 3.2, tMs: 1_700_000_000_000),
             WorkoutRoutePoint(lat: b.lat, lon: b.lon, accuracyM: 7.8, tMs: 1_700_000_012_345),
         ]
-        let route = WorkoutRoute(polyline: RouteMath.encode([a, b]), distanceM: 451, points: points)
-        RouteStore.store(route, startTs: 1_700_000_000, sport: "Running", into: defaults)
-        let loaded = RouteStore.loadWithPoints(startTs: 1_700_000_000, sport: "Running", from: defaults)
-        XCTAssertEqual(loaded?.points, points)
-        XCTAssertTrue(loaded?.hasExportableMeasurements == true)
-
-        // The routes map itself stays the handful of bytes its cap assumes: points live in their own key,
-        // so the every-read full decode never carries them and `load` hands back a drawable route only.
-        XCTAssertNil(RouteStore.load(startTs: 1_700_000_000, sport: "Running", from: defaults)?.points)
-        let mapJSON = String(data: defaults.data(forKey: RouteStore.defaultsKey) ?? Data(), encoding: .utf8)
-        XCTAssertFalse(mapJSON?.contains("accuracyM") ?? true, "points must not reach the routes map")
-
-        // Deleting the session takes the points with it, so their key cannot outlive the route.
-        RouteStore.remove(startTs: 1_700_000_000, sport: "Running", from: defaults)
-        XCTAssertNil(RouteStore.loadWithPoints(startTs: 1_700_000_000, sport: "Running", from: defaults))
-        XCTAssertNil(RoutePointStore.load(for: RouteStore.key(startTs: 1_700_000_000, sport: "Running"),
-                                          from: defaults))
+        let route = WorkoutRoute(polyline: RouteMath.encode([a, b]),
+                                 distanceM: RouteMath.totalMeters([a, b]), points: points)
+        let store = try await WhoopStore.inMemory()
+        try await store.setWorkoutRoutes([route.stored(startTs: 1_700_000_000, sport: "Running")])
+        let found = try await store.workoutRoute(startTs: 1_700_000_000, sport: "Running")
+        let loaded = WorkoutRoute(stored: try XCTUnwrap(found))
+        XCTAssertEqual(loaded, route)
+        XCTAssertTrue(loaded.hasExportableMeasurements)
     }
 
-    func testLegacyRouteWithoutPointMeasurementsRemainsReadableButCannotExport() throws {
-        let key = RouteStore.key(startTs: 1_700_000_000, sport: "Running")
-        let legacyJSON = #"{"\#(key)":{"polyline":"abc","distanceM":123.0}}"#.data(using: .utf8)
-        let loaded = RouteStore.decodeMap(legacyJSON)[key]
-        XCTAssertEqual(loaded?.polyline, "abc")
-        XCTAssertNil(loaded?.points)
-        XCTAssertFalse(loaded?.hasExportableMeasurements ?? true)
+    func testRouteWithoutPointMeasurementsRemainsReadableButCannotExport() {
+        let loaded = WorkoutRoute(stored: StoredRoute(startTs: 1, sport: "Running",
+                                                      polyline: RouteMath.encode([a, b]), pointsJSON: nil))
+        XCTAssertNil(loaded.points)
+        XCTAssertFalse(loaded.hasExportableMeasurements)
+        XCTAssertEqual(loaded.distanceM, RouteMath.totalMeters([a, b]), accuracy: 2)
     }
+
+    /// The Kotlin `RouteMathTest` expects these same strings: negative ties round toward positive infinity.
+    func testEncoderMatchesTheKotlinOracle() {
+        XCTAssertEqual(RouteMath.encode(Self.oracleRoute), Self.oraclePolyline)
+    }
+
+    static let oracleRoute = [
+        RouteMath.LatLng(51.5007, -0.1246), RouteMath.LatLng(-0.000005, -0.000015),
+        RouteMath.LatLng(0.000005, 0.000015), RouteMath.LatLng(-33.856785, 151.215115),
+        RouteMath.LatLng(-33.856785, -151.215115), RouteMath.LatLng(89.999995, -179.999995),
+        RouteMath.LatLng(0, 0), RouteMath.LatLng(-12.345675, -12.345665),
+    ]
+    static let oraclePolyline = "kviyHviWjviyHuiWAE|ssmEke}y[?|k{tx@{w}rVn`unD~bidP}fsia@lgjjAjgjjA"
 
     // MARK: - ActiveRouteStore (the in-flight route, so a kill cannot shorten it)
 
@@ -251,164 +242,5 @@ final class GpsRouteMathTests: XCTestCase {
         XCTAssertFalse(WorkoutRoute(polyline: "", distanceM: 0, points: duplicateTime).hasExportableMeasurements)
         let invalidAccuracy = [good[0], WorkoutRoutePoint(lat: b.lat, lon: b.lon, accuracyM: -1, tMs: 2000)]
         XCTAssertFalse(WorkoutRoute(polyline: "", distanceM: 0, points: invalidAccuracy).hasExportableMeasurements)
-    }
-
-    func testRouteStoreKeysBySportAndStart() {
-        let defaults = freshDefaults()
-        let run = WorkoutRoute(polyline: RouteMath.encode([a, b]), distanceM: 1)
-        let walk = WorkoutRoute(polyline: RouteMath.encode([b, a]), distanceM: 2)
-        // Same start second, different sport — must NOT collide.
-        RouteStore.store(run, startTs: 1_700_000_000, sport: "Running", into: defaults)
-        RouteStore.store(walk, startTs: 1_700_000_000, sport: "Walking", into: defaults)
-        XCTAssertEqual(RouteStore.load(startTs: 1_700_000_000, sport: "Running", from: defaults), run)
-        XCTAssertEqual(RouteStore.load(startTs: 1_700_000_000, sport: "Walking", from: defaults), walk)
-    }
-
-    func testRouteStoreRejectsEmptyPolyline() {
-        let defaults = freshDefaults()
-        // An honest "no route" must never be stored as an empty placeholder.
-        RouteStore.store(WorkoutRoute(polyline: "", distanceM: 0),
-                         startTs: 1_700_000_000, sport: "Running", into: defaults)
-        XCTAssertNil(RouteStore.load(startTs: 1_700_000_000, sport: "Running", from: defaults))
-    }
-
-    func testRouteStoreDropsNonFiniteDistanceOnDecode() {
-        // A corrupt blob with a non-finite distance is dropped on read — never trust the persisted value.
-        let dirty: [String: WorkoutRoute] = [
-            RouteStore.key(startTs: 1, sport: "Running"): WorkoutRoute(polyline: "abc", distanceM: .nan),
-            RouteStore.key(startTs: 2, sport: "Cycling"): WorkoutRoute(polyline: "def", distanceM: 1234),
-        ]
-        let data = RouteStore.encodeMap(dirty)
-        let decoded = RouteStore.decodeMap(data)
-        XCTAssertNil(decoded[RouteStore.key(startTs: 1, sport: "Running")])
-        XCTAssertNotNil(decoded[RouteStore.key(startTs: 2, sport: "Cycling")])
-    }
-
-    func testRouteStoreEvictsOldestPastCap() {
-        let defaults = freshDefaults()
-        // Store cap + 5 routes; the oldest 5 (lowest startTs) must be evicted, newest kept.
-        let total = RouteStore.maxRoutes + 5
-        for i in 0..<total {
-            RouteStore.store(WorkoutRoute(polyline: "abc", distanceM: Double(i)),
-                             startTs: 1_000_000 + i, sport: "Running", into: defaults)
-        }
-        let map = RouteStore.loadMap(from: defaults)
-        XCTAssertEqual(map.count, RouteStore.maxRoutes)
-        // The 5 oldest are gone; a recent one survives.
-        XCTAssertNil(map[RouteStore.key(startTs: 1_000_000, sport: "Running")])
-        XCTAssertNotNil(map[RouteStore.key(startTs: 1_000_000 + total - 1, sport: "Running")])
-    }
-
-    // MARK: - Re-key on edit (#10)
-
-    /// #10: editing a GPS workout's sport or start re-keys its DB row, so its route must move to the new
-    /// natural key too or the detail view loses the route + distance. This pins the exact re-key sequence
-    /// Repository.saveManualWorkout runs in the changed-key branch (load old, store new, remove old): the
-    /// route ends up under the NEW key only, byte-identical, with no orphan left behind.
-    func testRouteStoreReKeyOnNaturalKeyChangePreservesRoute() {
-        let defaults = freshDefaults()
-        let route = WorkoutRoute(polyline: RouteMath.encode([a, b]),
-                                 distanceM: RouteMath.totalMeters([a, b]))
-        // The original session's route, keyed by its old (startTs, sport).
-        RouteStore.store(route, startTs: 1_700_000_000, sport: "Running", into: defaults)
-
-        // Re-key to a new sport AND a new start, exactly as the save path does on an edit.
-        if let old = RouteStore.load(startTs: 1_700_000_000, sport: "Running", from: defaults) {
-            RouteStore.store(old, startTs: 1_700_000_500, sport: "Walking", into: defaults)
-            RouteStore.remove(startTs: 1_700_000_000, sport: "Running", from: defaults)
-        }
-
-        // Route lives under the NEW key, unchanged; the OLD key is clear (no orphan, no distance ghost).
-        XCTAssertEqual(RouteStore.load(startTs: 1_700_000_500, sport: "Walking", from: defaults), route)
-        XCTAssertNil(RouteStore.load(startTs: 1_700_000_000, sport: "Running", from: defaults))
-        XCTAssertEqual(RouteStore.loadMap(from: defaults).count, 1)
-    }
-
-    /// #10 guard: a workout with NO recorded route stays a clean no-op on edit. The load returns nil, so
-    /// the save path's `if let` never stores or removes anything, and the side-store stays empty.
-    func testRouteStoreReKeyNoRouteIsNoOp() {
-        let defaults = freshDefaults()
-        if let old = RouteStore.load(startTs: 1_700_000_000, sport: "Running", from: defaults) {
-            RouteStore.store(old, startTs: 1_700_000_500, sport: "Walking", into: defaults)
-            RouteStore.remove(startTs: 1_700_000_000, sport: "Running", from: defaults)
-        }
-        XCTAssertNil(RouteStore.load(startTs: 1_700_000_500, sport: "Walking", from: defaults))
-        XCTAssertTrue(RouteStore.loadMap(from: defaults).isEmpty)
-    }
-
-    // MARK: - #1205: imported GPS route lands under the key WorkoutDetailView loads
-
-    /// #1205: a route imported from Apple Health (HKWorkoutRoute) or Health Connect
-    /// (ExerciseRouteResult.Data) is stored via `RouteStore.store` under the workout's natural
-    /// key (startTs, sport). `WorkoutDetailView.load()` reads from that same key, so the imported
-    /// route appears on the detail screen with no UI change. This test pins that contract: the
-    /// store/load round-trip must survive under the exact key pair an imported workout carries.
-    func testImportedRouteRoundTripsUnderWorkoutNaturalKey() {
-        let defaults = freshDefaults()
-        let startTs = 1_700_000_000
-        let sport = "Running"
-        // Simulate what HealthKitBridge.collectWorkouts does after fetching an HKWorkoutRoute:
-        // encode the GPS points and store the resulting WorkoutRoute under the workout's key.
-        let points = [a, b, RouteMath.LatLng(51.4995, -0.1357)]
-        let route = WorkoutRoute(polyline: RouteMath.encode(points),
-                                 distanceM: RouteMath.totalMeters(points))
-        RouteStore.store(route, startTs: startTs, sport: sport, into: defaults)
-        // WorkoutDetailView.load() reads from the same key and decodes the polyline.
-        let loaded = RouteStore.load(startTs: startTs, sport: sport, from: defaults)
-        XCTAssertEqual(loaded, route)
-        let decoded = RouteMath.decode(loaded?.polyline ?? "")
-        XCTAssertEqual(decoded.count, points.count)
-        for i in points.indices {
-            XCTAssertEqual(decoded[i].lat, points[i].lat, accuracy: 1e-5)
-            XCTAssertEqual(decoded[i].lon, points[i].lon, accuracy: 1e-5)
-        }
-    }
-
-    /// The batched write an import uses must be indistinguishable from a run of single stores.
-    ///
-    /// `collectWorkouts` collects every imported route and calls `storeAll` once, because `store`
-    /// rewrites the whole capped map per call and an import calls it per workout. This pins that the
-    /// shortcut costs nothing: same keys, same values, and the same oldest-first eviction when the batch
-    /// overflows [RouteStore.maxRoutes].
-    func testStoreAllMatchesRepeatedSingleStores() {
-        let sport = "Running"
-        func route(_ i: Int) -> WorkoutRoute {
-            let pts = [RouteMath.LatLng(51.5 + Double(i) / 1000, -0.12),
-                       RouteMath.LatLng(51.5 + Double(i) / 1000, -0.13)]
-            return WorkoutRoute(polyline: RouteMath.encode(pts), distanceM: RouteMath.totalMeters(pts))
-        }
-        // More than the cap, so eviction is exercised rather than assumed.
-        let n = RouteStore.maxRoutes + 25
-        let entries = (0..<n).map { (route: route($0), startTs: 1_700_000_000 + $0 * 3_600, sport: sport) }
-
-        let oneByOne = freshDefaults()
-        for e in entries { RouteStore.store(e.route, startTs: e.startTs, sport: e.sport, into: oneByOne) }
-
-        let batched = freshDefaults()
-        RouteStore.storeAll(entries, into: batched)
-
-        XCTAssertEqual(RouteStore.loadMap(from: batched), RouteStore.loadMap(from: oneByOne),
-                       "batching must not change which routes survive, nor their values")
-        XCTAssertEqual(RouteStore.loadMap(from: batched).count, RouteStore.maxRoutes)
-        // The newest survive and the oldest are gone, in both.
-        XCTAssertNotNil(RouteStore.load(startTs: entries.last!.startTs, sport: sport, from: batched))
-        XCTAssertNil(RouteStore.load(startTs: entries.first!.startTs, sport: sport, from: batched))
-    }
-
-    /// An empty batch must not touch the store at all, so an import with no routes writes nothing.
-    func testStoreAllWithNoRoutesWritesNothing() {
-        let defaults = freshDefaults()
-        RouteStore.store(WorkoutRoute(polyline: "abc", distanceM: 1), startTs: 1_700_000_000,
-                         sport: "Running", into: defaults)
-        let before = RouteStore.loadMap(from: defaults)
-        RouteStore.storeAll([], into: defaults)
-        XCTAssertEqual(RouteStore.loadMap(from: defaults), before)
-    }
-
-    /// #1205: a workout with no GPS route (e.g. a gym session imported from Apple Health) must
-    /// load nil from RouteStore, so WorkoutDetailView shows no map card — exactly as before.
-    func testImportedWorkoutWithoutRouteLoadsNil() {
-        let defaults = freshDefaults()
-        XCTAssertNil(RouteStore.load(startTs: 1_700_000_000, sport: "Strength Training", from: defaults))
     }
 }

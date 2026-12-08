@@ -15,10 +15,10 @@ class BackupProvenanceTest {
 
     @Test fun manifest_json_is_sorted_and_parity_with_swift() {
         assertEquals(
-            """{"appBuild":"221","appVersion":"10.1.1","exportedAt":1723900000000,"platform":"android","schemaVersion":30}""",
+            """{"appBuild":"221","appVersion":"10.1.1","exportedAt":1723900000000,"platform":"android","schemaId":"30","schemaVersion":30}""",
             BackupManifest.json(
                 appVersion = "10.1.1", appBuild = "221", platform = "android",
-                schemaVersion = 30, exportedAtMs = 1_723_900_000_000L,
+                schemaId = "30", schemaVersion = 30, exportedAtMs = 1_723_900_000_000L,
             ),
         )
     }

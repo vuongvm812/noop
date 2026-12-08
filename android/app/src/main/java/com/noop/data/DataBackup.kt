@@ -1,5 +1,11 @@
 package com.noop.data
 
+import com.noop.R
+import com.noop.alarm.SmartAlarmScheduler
+import com.noop.alarm.SmartAlarmStore
+import com.noop.alarm.WindDownScheduler
+import com.noop.alarm.WindDownStore
+import com.noop.ui.CoachBriefScheduler
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
@@ -8,6 +14,7 @@ import android.util.Log
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
+import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -242,6 +249,10 @@ object DataBackup {
     fun exportTo(context: Context, uri: Uri): ExportOutcome {
         val appContext = context.applicationContext
 
+        // Anything still waiting in prefs moves into the database first, so this backup carries it. A
+        // failure fails the export: a "successful" backup missing that data would be found out too late.
+        runBlocking { UserDataPrefsMigration.run(appContext) }
+
         // Fold the WAL back into the main file so the snapshot is complete.
         val db = WhoopDatabase.get(appContext)
         db.query("PRAGMA wal_checkpoint(TRUNCATE)", null).use { cursor ->
@@ -276,6 +287,7 @@ object DataBackup {
             appVersion = com.noop.BuildConfig.VERSION_NAME,
             appBuild = com.noop.BuildConfig.VERSION_CODE.toString(),
             platform = "android",
+            schemaId = WhoopDatabase.SCHEMA_VERSION.toString(),
             schemaVersion = WhoopDatabase.SCHEMA_VERSION,
             exportedAtMs = System.currentTimeMillis(),
         )
@@ -479,10 +491,33 @@ object DataBackup {
             )
         }
 
+        // A backup written by a newer build has a schema Room cannot downgrade. Refuse it before the live
+        // database is touched.
+        if (isNewerSchema(tempSqlite)) {
+            tempSqlite.delete()
+            tempSettings.delete()
+            return ImportResult.Failed(appContext.getString(R.string.backup_newer_schema))
+        }
+
         val dbFile = appContext.getDatabasePath(WhoopDatabase.DB_NAME)
         val walFile = File(dbFile.path + "-wal")
         val shmFile = File(dbFile.path + "-shm")
         val rollbackFile = File(dbFile.path + ".import-bak")
+
+        // A backup older than the user-data tables cannot hold what this install keeps in them, and the
+        // legacy preference keys were removed when it moved. Read the rows while the live database is still
+        // there. A store too broken to read must not block the restore that repairs it.
+        val carried = if (schemaVersionOf(tempSqlite) < UserDataPrefsMigration.FIRST_SCHEMA && dbFile.exists()) {
+            runCatching {
+                runBlocking {
+                    val dao = WhoopDatabase.get(appContext).userDataDao()
+                    dao.caffeineSince(Long.MIN_VALUE) to dao.dismissedSuggestions()
+                }
+            }.onFailure { Log.w("DataBackup", "Could not read the current user data before restoring", it) }
+                .getOrNull()
+        } else {
+            null
+        }
 
         // 4. Close the live Room singleton so the file handles are released.
         WhoopDatabase.close()
@@ -546,6 +581,10 @@ object DataBackup {
             return ImportResult.Failed(message)
         }
 
+        carried?.let { (caffeine, suggestions) ->
+            UserDataPrefsMigration.stash(appContext, caffeine, suggestions)
+        }
+
         // 7. #1000: re-apply the backup's whitelisted profile/display settings (weight, height, age,
         //    sex, HR-max override, unit prefs) — but only NOW, after the DB swap landed. Every failure
         //    path above returns without touching settings. Legacy single-entry backups staged no
@@ -556,6 +595,7 @@ object DataBackup {
                 BackupSettingsBridge.apply(appContext, tempSettings.readText(Charsets.UTF_8))
             }
             tempSettings.delete()
+            rearmRestoredSchedules(appContext)
         }
 
         rollbackFile.delete()
@@ -567,6 +607,33 @@ object DataBackup {
                 .putLong("backup.lastRestoreAt", System.currentTimeMillis() / 1000L).apply()
         }
         return ImportResult.NeedsRestart
+    }
+
+    /**
+     * The settings restore only writes preferences, while the schedules behind them are registered by the
+     * settings screens. Re-register each from what was restored, dropping whatever the old values left.
+     * Each is best-effort: the data has already landed.
+     */
+    private fun rearmRestoredSchedules(context: Context) {
+        runCatching {
+            val alarm = SmartAlarmStore.from(context)
+            // Cancel first, so an alarm restored as off, or one the OS no longer lets us re-arm, does not
+            // keep its old time. `arm` itself checks the exact-alarm permission.
+            SmartAlarmScheduler.cancel(context, alarm)
+            if (alarm.enabled) SmartAlarmScheduler.arm(context, alarm)
+        }.onFailure { Log.w("DataBackup", "Could not re-arm the restored smart alarm", it) }
+        runCatching {
+            val windDown = WindDownStore.from(context)
+            val alarm = SmartAlarmStore.from(context)
+            if (windDown.enabled) {
+                WindDownScheduler.schedule(context, windDown, alarm.targetMinutes, alarm.targetOverrides)
+            } else {
+                WindDownScheduler.cancel(context)
+            }
+        }.onFailure { Log.w("DataBackup", "Could not reschedule the restored wind-down reminder", it) }
+        // Not `reschedule`: that keeps an already queued job, and with it the old time of day.
+        runCatching { CoachBriefScheduler.applyTimeChange(context) }
+            .onFailure { Log.w("DataBackup", "Could not reschedule the restored coach brief", it) }
     }
 
     // ── Container staging (pure file/stream layer, unit-tested under real file I/O) ──────
@@ -694,6 +761,16 @@ object DataBackup {
             }
         }
     }
+
+    /** SQLite's `user_version` (header bytes 60..63, big-endian), where Room records its schema version. */
+    fun schemaVersionOf(file: File): Int {
+        val header = peekHeader(file, 64)
+        if (header.size < 64) return 0
+        return java.nio.ByteBuffer.wrap(header, 60, 4).int
+    }
+
+    /** Whether [file] was written by a newer build than this one. */
+    fun isNewerSchema(file: File): Boolean = schemaVersionOf(file) > WhoopDatabase.SCHEMA_VERSION
 
     /** True when [file] begins with the SQLite 3 magic. Pure; used by [importFrom] and the tests. */
     fun isValidSqliteHeader(file: File): Boolean {

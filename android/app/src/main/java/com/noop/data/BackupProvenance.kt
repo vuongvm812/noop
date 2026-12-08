@@ -48,12 +48,20 @@ object BackupManifest {
     const val ENTRY_NAME = "manifest.json"
 
     /** Twin of Swift `BackupManifest.json`; keys + kinds identical, values platform-specific. */
-    fun json(appVersion: String, appBuild: String, platform: String, schemaVersion: Int, exportedAtMs: Long): String =
+    fun json(
+        appVersion: String,
+        appBuild: String,
+        platform: String,
+        schemaId: String,
+        schemaVersion: Int,
+        exportedAtMs: Long,
+    ): String =
         sortedJsonObject(
             listOf(
                 "appVersion" to appVersion,
                 "appBuild" to appBuild,
                 "platform" to platform,
+                "schemaId" to schemaId,
                 "schemaVersion" to schemaVersion,
                 "exportedAt" to exportedAtMs,
             )

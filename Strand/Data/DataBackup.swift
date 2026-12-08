@@ -79,6 +79,10 @@ enum DataBackup {
             return .failure(String(localized: "There's no NOOP data to export yet. Import or record some first."))
         }
 
+        // Before the checkpoint, so what it writes is flushed into the file that gets archived.
+        do { try await moveUserDataIntoDatabase(at: dbPath) }
+        catch { return .failure(String(localized: "Export failed: \(error.localizedDescription)")) }
+
         // Flush the WAL so the single .sqlite carries everything. Required for ZIP (no sidecar
         // fallback in a single-file archive).
         guard await checkpoint() else {
@@ -130,6 +134,21 @@ enum DataBackup {
         guard let dest = await DocumentPicker.export(staged) else { return .cancelled }
         return exportOutcome(dest, dbURL: dbURL)
         #endif
+    }
+
+    /// Move what still sits in UserDefaults into the database. The store open does this too but only
+    /// logs a failure, and a backup taken after one would silently miss that data.
+    static func moveUserDataIntoDatabase(at dbPath: String, defaults: UserDefaults = .standard) async throws {
+        do {
+            let store = try await WhoopStore(path: dbPath)
+            try UserDataMigration.run(store: store, defaults: defaults)
+        } catch {
+            // A damaged database gets the integrity message, which says how to save what is readable.
+            if let complaint = DatabaseIntegrity.quickCheckFailure(atPath: dbPath) {
+                throw ExportIntegrityFailure(complaint: complaint)
+            }
+            throw error
+        }
     }
 
     /// #1014 defence-in-depth (export side): the export's failure when the LIVE database itself is
@@ -246,7 +265,7 @@ enum DataBackup {
     /// the whitelisted profile/display settings, so a restore brings back weight/height/units and not
     /// just the rows. Entry names, entry ORDER (DB first — older importers stop at the first `.sqlite`
     /// entry) and deflate compression match the Android exporter byte-for-byte at the container level,
-    /// so a `.noopbak` produced on either platform imports on the other. `settingsJSON == nil` writes
+    /// so both platforms write one container shape (each restores only its own database). `settingsJSON == nil` writes
     /// the legacy single-entry ZIP. Mirrors the `Archive` idiom in `WhoopCsvExporter`.
     /// #1410: this build's provenance manifest (Bundle version/build + GRDB schema + export time) as JSON.
     private static func currentManifestJSON() -> Data {
@@ -254,6 +273,7 @@ enum DataBackup {
         let version = info?["CFBundleShortVersionString"] as? String ?? "?"
         let build = info?["CFBundleVersion"] as? String ?? "?"
         let json = BackupManifest.json(appVersion: version, appBuild: build, platform: "apple",
+                                       schemaId: WhoopStoreInfo.schemaId,
                                        schemaVersion: WhoopStoreInfo.schemaVersion,
                                        exportedAtMs: Int64(Date().timeIntervalSince1970 * 1000))
         return Data(json.utf8)
@@ -312,6 +332,8 @@ enum DataBackup {
         guard FileManager.default.fileExists(atPath: dbPath) else {
             return .failure(String(localized: "There's no NOOP data to export yet."))
         }
+        do { try await moveUserDataIntoDatabase(at: dbPath) }
+        catch { return .failure(String(localized: "Backup failed: \(error.localizedDescription)")) }
         // Flush the WAL into the single file (same requirement as the interactive export: a single-file
         // ZIP has no sidecar fallback, so committed pages still in the WAL would otherwise be absent).
         guard await checkpoint() else {
@@ -480,6 +502,37 @@ enum DataBackup {
             return .failure(String(localized: "This backup file is damaged and can't be restored (SQLite reports: \(DatabaseIntegrity.readableComplaint(complaint))). Your current data was left untouched. Try an earlier backup file."))
         }
 
+        // A backup written by a newer build has tables this one cannot read or migrate. Checked after the
+        // integrity gate and before anything touches the live database.
+        if WhoopStoreInfo.isNewerSchema(databaseAt: source.path) {
+            return .failure(String(localized: "This backup was made by a newer version of NOOP, so it can't be restored here. Update NOOP, then restore it again. Your current data was left untouched."))
+        }
+
+        // A backup from before v51 cannot hold what now lives only in the live database (routes, moments,
+        // drinks, dismissals), so those are copied into the staged file first. A damaged live database has
+        // nothing safe to copy and must not block the restore that repairs it.
+        var staged = source
+        var scratch: URL?
+        defer { if let d = scratch { try? fm.removeItem(at: d) } }
+        if fm.fileExists(atPath: dbPath), DatabaseIntegrity.quickCheckFailure(atPath: dbPath) == nil {
+            do {
+                // A legacy plain-SQLite pick is the user's own file: work on a copy.
+                if extractedDir == nil {
+                    let dir = NoopScratch.subdirectory("import-\(UUID().uuidString)")
+                    try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+                    scratch = dir
+                    staged = dir.appendingPathComponent("staged.sqlite")
+                    try fm.copyItem(at: source, to: staged)
+                    for suffix in ["-wal", "-shm"] where fm.fileExists(atPath: source.path + suffix) {
+                        try fm.copyItem(atPath: source.path + suffix, toPath: staged.path + suffix)
+                    }
+                }
+                try WhoopStore.carryOverUserData(from: dbPath, into: staged.path)
+            } catch {
+                return .failure(String(localized: "Import failed. Your existing data was kept. \(error.localizedDescription)"))
+            }
+        }
+
         let dbURL = URL(fileURLWithPath: dbPath)
 
         do {
@@ -500,7 +553,7 @@ enum DataBackup {
             removeIfPresent(URL(fileURLWithPath: dbPath + "-shm"))
 
             do {
-                try fm.copyItem(at: source, to: dbURL)
+                try fm.copyItem(at: staged, to: dbURL)
             } catch {
                 // The live DB was just removed and the replacement didn't land. Roll back to the
                 // snapshot so a failed import leaves the user's data exactly as it was, instead of a
@@ -539,8 +592,8 @@ enum DataBackup {
             // Deliberately AFTER the post-swap integrity check (see above) — this is best-effort
             // (`try?` inside) and can't throw, so the rollback semantics are unchanged.
             if extractedDir == nil {
-                restoreSidecar(from: source, toMainPath: dbPath, suffix: "-wal")
-                restoreSidecar(from: source, toMainPath: dbPath, suffix: "-shm")
+                restoreSidecar(from: staged, toMainPath: dbPath, suffix: "-wal")
+                restoreSidecar(from: staged, toMainPath: dbPath, suffix: "-shm")
             }
 
             // #1000: re-apply the backup's whitelisted profile/display settings (weight, height, age,
@@ -553,13 +606,19 @@ enum DataBackup {
                 let settingsURL = extractedDir.appendingPathComponent(BackupSettings.entryName)
                 if let data = try? Data(contentsOf: settingsURL) {
                     let decoded = BackupSettings.decode(data)
-                    BackupSettings.apply(decoded, to: settingsDefaults)
+                    applyRestoredSettings(decoded, to: settingsDefaults)
+                    // The language also drives AppleLanguages, which only `AppLanguage.apply` writes.
+                    if let language = decoded["noop.appLanguage"] as? String {
+                        AppLanguage.apply(language, defaults: settingsDefaults)
+                    }
                     // #1361: restore custom journal behaviours. `JournalCatalogStore` is @MainActor and
                     // this runs off it, so write the restored names to the legacy `journal.customQuestions`
                     // array, clear any stale hidden list, and drop the v2 items blob — on the relaunch a
                     // restore forces, the store's init migrates those names into fresh v2 items (the same
                     // path a pre-v2 install takes). Only when the backup carried them.
-                    if let joined = decoded["journal.customBehaviors"] as? String {
+                    // A backup that carries the whole catalog was applied above; only older ones need this.
+                    if decoded["journal.catalog"] == nil,
+                       let joined = decoded["journal.customBehaviors"] as? String {
                         let names = joined.split(separator: "\n").map(String.init).filter { !$0.isEmpty }
                         settingsDefaults.set(names, forKey: JournalCatalogBackupKeys.legacyCustom)
                         settingsDefaults.set([String](), forKey: JournalCatalogBackupKeys.legacyHidden)
@@ -576,10 +635,42 @@ enum DataBackup {
         }
     }
 
+    /// Set when a restore turns the smart alarm off, because the strap still holds the firmware alarm and
+    /// the relaunch loses `BLEManager.disarmPending`. `AppModel` clears it once the disarm is sent.
+    static let smartAlarmDisarmPendingKey = "alarm.restoreDisarmPending"
+
+    /// `BackupSettings.apply`, plus what a changed value must trigger on this device.
+    private static func applyRestoredSettings(_ decoded: [String: Any], to defaults: UserDefaults) {
+        func alarmOn() -> Bool { defaults.bool(forKey: "behavior.smartAlarmEnabled") }
+        func provider() -> AIProvider {
+            defaults.string(forKey: "ai.provider").flatMap(AIProvider.init(rawValue:)) ?? .openAI
+        }
+        // Both switches `CoachBriefScheduler.isEnabled` reads; the Coach master defaults to on.
+        func briefOn() -> Bool {
+            (defaults.object(forKey: "noop.coachEnabled") as? Bool ?? true)
+                && defaults.bool(forKey: "coachBrief.enabled")
+        }
+        func shared() -> String { String(describing: defaults.object(forKey: "ai.shareCategories")) }
+        let alarmWasOn = alarmOn(), providerWas = provider(), briefWasOn = briefOn(), sharedWas = shared()
+
+        BackupSettings.apply(decoded, to: defaults)
+
+        if alarmOn() {
+            defaults.removeObject(forKey: smartAlarmDisarmPendingKey)
+        } else if alarmWasOn {
+            defaults.set(true, forKey: smartAlarmDisarmPendingKey)
+        }
+        // A restored file must not start or redirect AI data sends under a consent given for something else.
+        if provider() != providerWas || (briefOn() && !briefWasOn) || shared() != sharedWas,
+           defaults.bool(forKey: "ai.dataConsent") {
+            defaults.set(false, forKey: "ai.dataConsent")
+        }
+    }
+
     // MARK: - Helpers
 
     /// Canonical entry name for the SQLite inside a `.noopbak` ZIP. Matches the Android exporter so
-    /// a backup produced on either platform restores on the other.
+    /// both platforms write one container shape.
     private static let backupEntryName = "noop-backup.sqlite"
 
     private enum BackupArchiveError: LocalizedError {

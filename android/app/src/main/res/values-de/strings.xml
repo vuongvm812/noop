@@ -5151,4 +5151,5 @@
     <string name="auto_factor_effect_abs_higher">‘%1$s’ vs. ‘%2$s’: %3$s war %4$s höher (Ø %5$d vs. %6$d, n=%7$d vs. %8$d).</string>
     <string name="auto_factor_effect_abs_lower">‘%1$s’ vs. ‘%2$s’: %3$s war %4$s niedriger (Ø %5$d vs. %6$d, n=%7$d vs. %8$d).</string>
     <string name="what_affects_today_line">%1$s → %2$s %3$s %4$s</string>
+    <string name="backup_newer_schema">Diese Sicherung stammt von einer neueren NOOP-Version und kann hier nicht wiederhergestellt werden. Aktualisiere NOOP und stelle sie dann erneut wieder her. Deine aktuellen Daten wurden nicht verändert.</string>
 </resources>

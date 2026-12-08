@@ -2,23 +2,20 @@ package com.noop.ui
 
 import android.content.Context
 import com.noop.analytics.AutoWorkoutDetector
+import com.noop.data.UserDataPrefsMigration
+import com.noop.data.WhoopDatabase
 
 /**
- * AutoWorkoutPrefs — durable dismissed-span store for the opt-in auto-detect Today card.
+ * AutoWorkoutPrefs — durable dismissed-span store (the `dismissedSuggestion` table) for the opt-in auto-detect Today card.
  *
- * Byte-mirror of the iOS `Repository.autoDetectDismissedSpans` (UserDefaults key
- * "workouts.autoDetectDismissed"): a flat list of "startSec:endSec" tokens (the detector's integer
- * seconds). The store remains intact for compatibility; candidate filtering now honors it together
- * with the analytics detector's legacy `dismissedWorkout` markers, so neither prior rejection can
- * reappear after the #2187 transition.
+ * Twin of the iOS suggestion dismissals: "startSec:endSec" tokens (the detector's integer seconds).
+ * Candidate filtering honors these together with the analytics detector's legacy `dismissedWorkout`
+ * markers, so neither prior rejection can reappear after the #2187 transition.
  *
  * NON-destructive: this only records that the user said "not this one"; no workout row is ever
  * created or deleted by the auto-detect feature unless the user taps Save.
  */
 object AutoWorkoutPrefs {
-    private const val FILE = "noop_auto_workout_prefs"
-    private const val KEY_DISMISSED = "workouts.autoDetectDismissed"
-
     /**
      * Hard cap on the dismissed-span set — a backstop so it can't grow without bound even in
      * pathological use. 200 most-recent (by span END) is far more than detection's ~2-day window can
@@ -32,9 +29,6 @@ object AutoWorkoutPrefs {
      */
     private const val DISMISSED_MAX_AGE_SEC = 30L * 86_400L
 
-    private fun prefs(ctx: Context) =
-        ctx.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
-
     /** Token for one auto-detect span — matches the iOS `autoDetectToken` ("startSec:endSec"). */
     fun token(w: AutoWorkoutDetector.DetectedWorkout): String = "${w.startSec}:${w.endSec}"
 
@@ -42,7 +36,7 @@ object AutoWorkoutPrefs {
     private fun tokenEnd(token: String): Long? = token.substringAfterLast(':', "").toLongOrNull()
 
     /**
-     * Preserve the published semantics of each dismissal store. This card's SharedPreferences entries
+     * Preserve the published semantics of each dismissal store. This card's own entries
      * suppress only the exact detector token that was dismissed. The analytics detector's durable legacy
      * markers use half-open interval overlap, so a drifted candidate is suppressed but two spans that only
      * touch at an endpoint are not treated as the same workout.
@@ -76,21 +70,20 @@ object AutoWorkoutPrefs {
     }
 
     /** The set of dismissed span tokens (empty when none). */
-    fun dismissed(ctx: Context): Set<String> =
-        prefs(ctx).getStringSet(KEY_DISMISSED, emptySet())?.toSet() ?: emptySet()
+    suspend fun dismissed(ctx: Context): Set<String> {
+        val dao = WhoopDatabase.get(ctx).userDataDao()
+        UserDataPrefsMigration.run(ctx, dao)
+        return dao.dismissedSuggestions().map { "${it.startTs}:${it.endTs}" }.toSet()
+    }
 
     /**
-     * Record a dismissed span durably. Idempotent (a Set never double-stores a token). Prunes the
-     * stored set on every add (drop spans older than ~30 days + hard-cap to 200 most-recent) so it can
-     * never grow unbounded. Byte-mirrored in the iOS `Repository.dismissDetectedSuggestion`.
+     * Record a dismissed span durably. Idempotent. Prunes on every add (drop spans older than ~30 days +
+     * hard-cap to 200 most-recent) so it can never grow unbounded. Twin of the iOS
+     * `Repository.dismissDetectedSuggestion`.
      */
-    fun dismiss(ctx: Context, w: AutoWorkoutDetector.DetectedWorkout) {
-        val cur = dismissed(ctx).toMutableSet()
-        if (cur.add(token(w))) {
-            // Store a fresh copy — SharedPreferences.getStringSet returns a live instance that must not
-            // be mutated in place, so a new set is written back.
-            val pruned = prune(cur, System.currentTimeMillis() / 1000L)
-            prefs(ctx).edit().putStringSet(KEY_DISMISSED, pruned).apply()
-        }
+    suspend fun dismiss(ctx: Context, w: AutoWorkoutDetector.DetectedWorkout) {
+        val spans = prune(dismissed(ctx) + token(w), System.currentTimeMillis() / 1000L)
+        WhoopDatabase.get(ctx).userDataDao()
+            .replaceDismissedSuggestions(UserDataPrefsMigration.parseSuggestions(spans))
     }
 }

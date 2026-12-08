@@ -568,8 +568,12 @@ data class WorkoutRow(
     val routePolyline: String? = null, // Encoded GPS route (RouteMath polyline); null = no GPS.
     // #1058: per-session step count (activity-file foot sports; null otherwise). The day's step total is
     // recomputed as SUM over that day's sessions, so a second file for a day adds instead of clobbering.
-    // Declared LAST so the v27 ALTER-appended column matches this fresh-schema order. Swift `WorkoutRow.steps`.
+    // Declared after routePolyline so the v27 ALTER-appended column matches this fresh-schema order. Swift
+    // `WorkoutRow.steps`.
     val steps: Int? = null,
+    // v45: per-fix route measurements (JSON), captured by the Apple recorder only; always null here today.
+    // Declared LAST to match the ALTER-appended column.
+    val routePointsJSON: String? = null,
 )
 
 /**
@@ -578,9 +582,8 @@ data class WorkoutRow(
  * A detected row and the opt-in suggestion path are filtered whenever they OVERLAP a marker's
  * [startTs, endTs] span, so span drift cannot resurrect a candidate the user rejected.
  *
- * PK (deviceId, startTs), one marker per detected start; `endTs` is the span end. Android-only table
- * (no GRDB twin): the macOS read model can't add a column to its shared workout struct, so macOS
- * persists the equivalent as a UserDefaults "startTs:endTs" span list. Added by MIGRATION_4_5.
+ * PK (deviceId, startTs), one marker per detected start; `endTs` is the span end. Added by MIGRATION_4_5;
+ * GRDB twin `dismissedWorkout` (v51).
  */
 @Entity(tableName = "dismissedWorkout", primaryKeys = ["deviceId", "startTs"])
 data class DismissedWorkout(
@@ -593,8 +596,8 @@ data class DismissedWorkout(
  * Durable tombstone for a user-DELETED sleep session (#33): keeps a deleted computed night from being
  * re-derived by the recompute, mirroring [DismissedWorkout] (#107). PK (deviceId, startTs), keyed on
  * the deleted session's start; `endTs` is the span the recompute's overlap test uses (a re-detected
- * onset can drift second-to-second). iOS has the twin sleep-delete path since #68 (its tombstones live in
- * UserDefaults, not a table); the undo lifts a tombstone by (deviceId, startTs) (#65).
+ * onset can drift second-to-second). GRDB twin `dismissedSleep` (v51); the undo lifts a tombstone by
+ * (deviceId, startTs) (#65).
  * [managementVisible] controls only whether the Android Sleep screen offers this marker for
  * recomputation. Hiding that row must never weaken the tombstone's suppression of re-detection (#515).
  * Added by MIGRATION_9_10; managementVisible by MIGRATION_21_22.
@@ -944,3 +947,47 @@ data class V18AuxSampleEntity(
         return result
     }
 }
+
+// MARK: - v45 user data (GRDB v51-user-data-tables). These travel in a `.noopbak` with the database.
+
+/** A route whose (startTs, sport) names no workout row. Written by the Apple app; schema parity here. */
+@Entity(tableName = "unmatchedRoute", primaryKeys = ["startTs", "sport"])
+data class UnmatchedRoute(
+    val startTs: Long,
+    val sport: String,
+    val routePolyline: String,
+    val routePointsJSON: String? = null,
+)
+
+/** A dismissed auto-detect suggestion span. */
+@Entity(tableName = "dismissedSuggestion", primaryKeys = ["startTs", "endTs"])
+data class DismissedSuggestion(
+    val startTs: Long,
+    val endTs: Long,
+)
+
+/** One logged caffeine intake; [mg] null = amount unknown, [externalId] set only on health-store imports. */
+@Entity(tableName = "caffeineIntake", primaryKeys = ["id"])
+data class CaffeineIntakeRow(
+    val id: String,
+    val ts: Long,
+    val mg: Double? = null,
+    val externalId: String? = null,
+)
+
+/** One logged drink. Written by the Apple app; Android logs only day totals. */
+@Entity(tableName = "hydrationEntry", primaryKeys = ["id"])
+data class HydrationEntryRow(
+    val id: String,
+    val day: String,
+    val ts: Long,
+    val amountMl: Int,
+)
+
+/** A double-tap moment. Written by the Apple app. */
+@Entity(tableName = "moment", primaryKeys = ["ts"])
+data class MomentRow(val ts: Long)
+
+/** A sleep mark's exact time. Written by the Apple app. */
+@Entity(tableName = "sleepMark", primaryKeys = ["ts"])
+data class SleepMarkRow(val ts: Long)

@@ -1,4 +1,5 @@
 import Foundation
+import WhoopStore
 
 // MARK: - Caffeine window (#526) — log an intake + a rough on-device "still active" estimate
 //
@@ -8,7 +9,7 @@ import Foundation
 // and NOT a health claim — caffeine pharmacokinetics vary a lot between people (the ~5–6 h half-life is a
 // population average). The honest framing lives in the copy; the math here just decays what was logged.
 //
-// Storage mirrors the native-journal pattern (UserDefaults-backed, single user). Nothing leaves the
+// Storage is the `caffeineIntake` table, so the log travels in a `.noopbak`. Nothing leaves the
 // device. Default state is EMPTY (no intakes) — the feature surfaces nothing until the user logs one.
 
 /// Pure caffeine half-life decay math. Headless — no I/O, no UI — so it's fully unit-tested.
@@ -109,7 +110,7 @@ public enum CaffeineDecay {
     }
 }
 
-/// One logged caffeine intake — a timestamp and an OPTIONAL amount in mg. Codable for UserDefaults JSON.
+/// One logged caffeine intake — a timestamp (whole seconds) and an OPTIONAL amount in mg.
 public struct CaffeineIntake: Codable, Equatable, Identifiable, Sendable {
     public let id: UUID
     /// When the caffeine was consumed (the user's logged time).
@@ -128,7 +129,10 @@ public struct CaffeineIntake: Codable, Equatable, Identifiable, Sendable {
     public var isImported: Bool { externalId != nil }
 
     public init(id: UUID = UUID(), at: Date, mg: Double? = nil, externalId: String? = nil) {
-        self.id = id; self.at = at; self.mg = mg; self.externalId = externalId
+        self.id = id
+        // Whole seconds, as stored, so a re-read intake equals the one that was logged.
+        self.at = Date(timeIntervalSince1970: at.timeIntervalSince1970.rounded(.down))
+        self.mg = mg; self.externalId = externalId
     }
 }
 
@@ -181,40 +185,66 @@ public struct CaffeineActiveEstimate: Equatable, Sendable {
     }
 }
 
-/// UserDefaults-backed store of the user's logged caffeine intakes. Single user, on-device only, default
-/// empty. Mirrors the `JournalCatalogStore` persistence style (a `@Published` array with a `didSet` save).
-/// Old intakes are pruned on load so the blob stays small — anything past the "fully cleared" horizon is
-/// irrelevant to the estimate and to any same-day review.
+/// The user's logged caffeine intakes, kept in the `caffeineIntake` table. Single user, on-device only,
+/// default empty. `intakes` holds the last `retentionHours`, which is all the estimate reads; older rows
+/// stay in the database.
 @MainActor
 public final class CaffeineLogStore: ObservableObject {
 
     /// The process-wide store (#949).
     ///
     /// The card used to own its own instance, which was fine while every write came from the card
-    /// itself. The Apple Health import writes from outside it, and two instances over one UserDefaults
-    /// key would mean the card kept publishing its stale in-memory array until it was rebuilt — the
-    /// imported intakes would be on disk and invisible. One instance, one source of truth.
+    /// itself. The Apple Health import writes from outside it, and two instances would mean the card kept
+    /// publishing its stale in-memory array until it was rebuilt. One instance, one source of truth.
     public static let shared = CaffeineLogStore()
 
-    /// Logged intakes, newest first. Persisted as JSON under one UserDefaults key.
-    @Published public private(set) var intakes: [CaffeineIntake] { didSet { save() } }
+    /// Logged intakes, newest first.
+    @Published public private(set) var intakes: [CaffeineIntake] = []
 
-    private let d: UserDefaults
     private let now: () -> Date
-    private static let key = "caffeine.intakes"
-    /// Drop intakes older than this many hours on load — well past the decay horizon, so the estimate is
-    /// unchanged but the stored array can't grow without bound.
+    private var database: WhoopStore?
+    /// Writes made before the database was attached, in order.
+    private var waiting: [@Sendable (WhoopStore) async throws -> Void] = []
+    private var lastWrite: Task<Void, Never>?
+    /// How far back `intakes` reaches — well past the decay horizon.
     static let retentionHours = 48.0
 
-    public init(defaults: UserDefaults = .standard, now: @escaping () -> Date = { Date() }) {
-        self.d = defaults
+    public init(now: @escaping () -> Date = { Date() }) {
         self.now = now
-        let loaded = (try? JSONDecoder().decode([CaffeineIntake].self,
-                                                from: d.data(forKey: Self.key) ?? Data())) ?? []
-        let cutoff = now().addingTimeInterval(-Self.retentionHours * 3600)
-        self.intakes = loaded
-            .filter { $0.at >= cutoff }
-            .sorted { $0.at > $1.at }
+    }
+
+    private var cutoff: Int { Int(now().timeIntervalSince1970 - Self.retentionHours * 3600) }
+
+    /// Bind the database: apply what was logged before it opened, then publish what it holds.
+    public func attach(_ store: WhoopStore) async {
+        database = store
+        waiting.forEach(write)
+        waiting = []
+        await flush()
+        guard let rows = try? await store.caffeineIntakes(since: cutoff) else { return }
+        intakes = rows.compactMap { row in
+            UUID(uuidString: row.id).map {
+                CaffeineIntake(id: $0, at: Date(timeIntervalSince1970: TimeInterval(row.ts)), mg: row.mg,
+                               externalId: row.externalId)
+            }
+        }
+    }
+
+    /// Wait for the queued writes.
+    func flush() async { await lastWrite?.value }
+
+    /// Writes run one after another, so a delete cannot overtake the insert it removes.
+    private func write(_ operation: @escaping @Sendable (WhoopStore) async throws -> Void) {
+        guard let database else { waiting.append(operation); return }
+        lastWrite = Task { [previous = lastWrite] in
+            await previous?.value
+            do { try await operation(database) }
+            catch { NSLog("CaffeineLogStore: write failed: \(error)") }
+        }
+    }
+
+    private static func row(_ i: CaffeineIntake) -> CaffeineRow {
+        CaffeineRow(id: i.id.uuidString, ts: Int(i.at.timeIntervalSince1970), mg: i.mg, externalId: i.externalId)
     }
 
     /// Log a new intake. `mg` is optional — pass nil when the user only logged "I had caffeine".
@@ -225,7 +255,10 @@ public final class CaffeineLogStore: ObservableObject {
             guard let mg, mg.isFinite, mg > 0 else { return nil }
             return min(mg, 2000)   // a sane upper clamp (no single drink is ~2000 mg)
         }()
-        intakes = ([CaffeineIntake(at: date, mg: cleanMg)] + intakes).sorted { $0.at > $1.at }
+        let intake = CaffeineIntake(at: date, mg: cleanMg)
+        intakes = ([intake] + intakes).sorted { $0.at > $1.at }
+        let row = Self.row(intake)
+        write { try await $0.upsertCaffeine([row]) }
     }
 
     /// Replace every IMPORTED intake with `imported`, leaving hand-logged ones untouched (#949).
@@ -233,14 +266,16 @@ public final class CaffeineLogStore: ObservableObject {
     /// Wholesale replacement rather than a merge, for the same reason the imported hydration row is
     /// replaced rather than added to: the health store hands back the full window each time, so writing
     /// it whole makes a re-import idempotent, and a drink deleted in the source app disappears here on
-    /// the next sync instead of being stranded. Retention pruning still happens on load.
+    /// the next sync instead of being stranded.
     public func replaceImported(_ imported: [CaffeineIntake]) {
         let manual = intakes.filter { !$0.isImported }
         let next = (manual + imported).sorted { $0.at > $1.at }
-        // Skip the write when nothing actually changed — `intakes` has a didSet that persists, and this
-        // runs on every sync, so an unconditional assignment would rewrite the JSON (and republish to
-        // every observing view) even on the overwhelmingly common no-op sync.
-        if next != intakes { intakes = next }
+        // Skip the write when nothing changed: this runs on every sync.
+        guard next != intakes || database == nil else { return }
+        intakes = next
+        let rows = imported.map(Self.row)
+        let since = cutoff
+        write { try await $0.replaceImportedCaffeine(since: since, with: rows) }
     }
 
     /// Remove a logged intake (the user mis-logged / wants to clear it).
@@ -252,6 +287,7 @@ public final class CaffeineLogStore: ObservableObject {
     public func remove(_ id: UUID) {
         guard let hit = intakes.first(where: { $0.id == id }), !hit.isImported else { return }
         intakes = intakes.filter { $0.id != id }
+        write { try await $0.deleteCaffeine(ids: [id.uuidString]) }
     }
 
     /// Clear every HAND-LOGGED intake.
@@ -260,16 +296,14 @@ public final class CaffeineLogStore: ObservableObject {
     /// only last until the next sync re-read the window, so the list would silently repopulate and the
     /// button would look broken.
     public func clearAll() {
+        let ids = intakes.filter { !$0.isImported }.map(\.id.uuidString)
         intakes = intakes.filter { $0.isImported }
+        write { try await $0.deleteCaffeine(ids: ids) }
     }
 
     /// The current "still active" estimate, computed from the logged intakes at `now()`.
     public func estimate(halfLifeHours: Double = CaffeineDecay.defaultHalfLifeHours)
         -> CaffeineActiveEstimate {
         CaffeineActiveEstimate.compute(intakes: intakes, now: now(), halfLifeHours: halfLifeHours)
-    }
-
-    private func save() {
-        if let data = try? JSONEncoder().encode(intakes) { d.set(data, forKey: Self.key) }
     }
 }

@@ -1,5 +1,6 @@
 import Foundation
 import CoreLocation
+import WhoopStore        // StoredRoute
 import StrandAnalytics   // WorkoutsTrace + TestCentre: the GPS-fix line for the Workouts test mode
 
 // MARK: - GPS workout recording on Apple (#524)
@@ -20,12 +21,9 @@ import StrandAnalytics   // WorkoutsTrace + TestCentre: the GPS-fix line for the
 //   • `TrackFilter` — pure, stateful fix gate: drops low-accuracy fixes and physically-impossible jumps,
 //                     mirroring Android `TrackFilter` (50 m accuracy gate, ~12 m/s speed gate). Bounds the
 //                     UNTRUSTED stream of OS location fixes before any of it reaches the stored route.
-//   • `RouteStore`  — a tiny on-device side-store (UserDefaults) keyed by a workout's natural key
-//                     (startTs + sport), holding the encoded polyline, distance, and captured point
-//                     measurements for that session. `WorkoutRow` has no route column on Apple, so the
-//                     route lives here and is read back by WorkoutDetailView — like `moments` / `sleepMarks` /
-//                     the durable active-workout snapshot already persist on Apple. On-device only; never
-//                     leaves the phone.
+//   • `WorkoutRoute` — a finished route: the encoded polyline, distance, and captured point
+//                     measurements. It is stored in `workout.routePolyline` / `routePointsJSON`
+//                     (WhoopStore `UserDataStore`), so it travels in a `.noopbak`.
 //   • `GpsWorkoutRecorder` — the thin CoreLocation wrapper. Requests When-In-Use, streams fixes through
 //                     `TrackFilter` into an accumulating route, and exposes live distance/pace. FAILS
 //                     SAFE everywhere: on a Mac with no location hardware, or when permission is denied /
@@ -85,14 +83,21 @@ enum RouteMath {
         var out = ""
         var prevLat = 0, prevLon = 0
         for p in points {
-            let lat = Int((p.lat * 1e5).rounded())
-            let lon = Int((p.lon * 1e5).rounded())
+            let lat = roundHalfUp(p.lat * 1e5)
+            let lon = roundHalfUp(p.lon * 1e5)
             encodeSigned(lat - prevLat, into: &out)
             encodeSigned(lon - prevLon, into: &out)
             prevLat = lat
             prevLon = lon
         }
         return out
+    }
+
+    /// Kotlin's `roundToInt` (ties toward positive infinity), which Android's encoder uses. Swift's
+    /// `rounded()` sends a negative tie the other way, so the two strings would differ.
+    private static func roundHalfUp(_ v: Double) -> Int {
+        let floor = v.rounded(.down)
+        return Int(v - floor >= 0.5 ? floor + 1 : floor)
     }
 
     /// Decode a polyline string back to points. Bounds-checked: an untrusted / corrupt string yields the
@@ -202,7 +207,7 @@ final class TrackFilter {
     }
 }
 
-// MARK: - RouteStore (on-device side-store)
+// MARK: - Finished and in-flight routes
 
 /// A waypoint with the measurements captured by CoreLocation. Accuracy is horizontal metres and time is
 /// milliseconds since epoch, matching `RawFix` without introducing CoreLocation into persisted data.
@@ -251,7 +256,7 @@ struct WorkoutRoute: Equatable, Codable {
 /// one path that could disagree.
 ///
 /// Written on a point-count throttle rather than per fix: the blob grows with the route, and rewriting it
-/// every fix is the cost `RouteStore.storeAll` exists to avoid on the finished-route map. Never leaves the
+/// every fix would cost more the longer the session runs. Never leaves the
 /// device.
 enum ActiveRouteStore {
 
@@ -287,168 +292,20 @@ enum ActiveRouteStore {
     }
 }
 
-/// Per-workout GPS point measurements, held in one `UserDefaults` key EACH rather than in `RouteStore`'s
-/// map. Never leaves the device.
-///
-/// A point array is around thirteen times the size of the polyline that encodes the same path, roughly 75
-/// bytes of JSON per fix against six, and with `distanceFilter` at 5 m a 10 km run is about 2000 fixes. Kept
-/// in the routes map, 400 of those would be tens of megabytes that EVERY `RouteStore.load` decodes in full
-/// to answer one key: the same cost `RouteStore.storeAll` already exists to avoid on the write side, and the
-/// detail screen pays it just to draw a polyline it does not need points for. One key per workout keeps the
-/// routes map the handful of bytes its cap assumes, and leaves the heavy series to the one reader that wants
-/// it, a blob at a time.
-enum RoutePointStore {
-
-    /// `UserDefaults` key for one workout's points, suffixed with the same natural key `RouteStore` uses.
-    static func defaultsKey(for mapKey: String) -> String { "noop.workoutRoutePoints." + mapKey }
-
-    /// Encode / decode are pure so the round-trip is unit-testable. An empty array reads back as nil, so
-    /// "recorded no points" and "saved before points existed" are the same absent answer to a caller.
-    static func encode(_ points: [WorkoutRoutePoint]) -> Data? { try? JSONEncoder().encode(points) }
-
-    static func decode(_ data: Data?) -> [WorkoutRoutePoint]? {
-        guard let data, !data.isEmpty,
-              let points = try? JSONDecoder().decode([WorkoutRoutePoint].self, from: data),
-              !points.isEmpty else { return nil }
-        return points
+extension WorkoutRoute {
+    /// The row the store keeps for this route under a workout's start and sport.
+    func stored(startTs: Int, sport: String) -> StoredRoute {
+        let json = points.flatMap { $0.isEmpty ? nil : ActiveRouteStore.encode($0) }
+        return StoredRoute(startTs: startTs, sport: sport, polyline: polyline,
+                           pointsJSON: json.flatMap { String(data: $0, encoding: .utf8) })
     }
 
-    static func load(for mapKey: String, from defaults: UserDefaults = .standard) -> [WorkoutRoutePoint]? {
-        decode(defaults.data(forKey: defaultsKey(for: mapKey)))
-    }
-
-    /// Persist or clear one workout's points. nil / empty removes the key rather than storing a placeholder.
-    static func store(_ points: [WorkoutRoutePoint]?, for mapKey: String,
-                      into defaults: UserDefaults = .standard) {
-        guard let points, !points.isEmpty, let data = encode(points) else {
-            defaults.removeObject(forKey: defaultsKey(for: mapKey))
-            return
-        }
-        defaults.set(data, forKey: defaultsKey(for: mapKey))
-    }
-
-    static func remove(for mapKey: String, from defaults: UserDefaults = .standard) {
-        defaults.removeObject(forKey: defaultsKey(for: mapKey))
-    }
-}
-
-/// On-device persistence for finished GPS routes, keyed by a workout's natural key (startTs + sport) so a
-/// saved row can look its route back up. The shared `WhoopStore.WorkoutRow` carries no route column on
-/// Apple, so the polyline lives here — mirroring how `moments` / `sleepMarks` / the active-workout
-/// snapshot already persist to `UserDefaults`. Never leaves the device.
-///
-/// The codec (`encodeMap` / `decodeMap`) is pure (no `UserDefaults` dependency) so the persist round-trip
-/// is unit-testable; `store` / `load` / `remove` just thread a `UserDefaults` through it. Bounded so a
-/// long-lived install can't grow the blob without limit.
-enum RouteStore {
-
-    /// Single `UserDefaults` key holding a JSON `[key: WorkoutRoute]` map. Namespaced like `moments`.
-    static let defaultsKey = "noop.workoutRoutes"
-
-    /// Cap on stored routes — newest kept, oldest evicted (keys sort by the leading startTs). A route is
-    /// a handful of bytes, but this keeps the map from growing unboundedly across an install's lifetime.
-    static let maxRoutes = 400
-
-    /// Natural key for a session's route: "<startTs>|<sport>". Stable across launches; matches the
-    /// `WorkoutRow` natural key the detail screen reads. Sport is included so two sessions that share a
-    /// start second (different sports) never collide.
-    static func key(startTs: Int, sport: String) -> String { "\(startTs)|\(sport)" }
-
-    /// Encode a route map to JSON. Drops any entry whose distance isn't a finite, non-negative number
-    /// FIRST — JSON has no representation for NaN/Inf, so a single corrupt distance would otherwise make
-    /// `JSONEncoder` throw and take the WHOLE map down with it (silently losing every valid route). We
-    /// sanitise per-entry so one bad row can never poison the blob. Returns nil only if encoding the
-    /// already-clean map fails (never expected for this shape).
-    static func encodeMap(_ map: [String: WorkoutRoute]) -> Data? {
-        let clean = map.filter { $0.value.distanceM.isFinite && $0.value.distanceM >= 0 }
-        return try? JSONEncoder().encode(clean)
-    }
-
-    /// Decode a route map from JSON, dropping any entry whose distance isn't a finite, non-negative
-    /// number — never trust the persisted blob to be clean (belt-and-braces with `encodeMap`'s sanitise).
-    /// nil/garbage yields an empty map.
-    static func decodeMap(_ data: Data?) -> [String: WorkoutRoute] {
-        guard let data, !data.isEmpty,
-              let raw = try? JSONDecoder().decode([String: WorkoutRoute].self, from: data) else { return [:] }
-        return raw.filter { $0.value.distanceM.isFinite && $0.value.distanceM >= 0 }
-    }
-
-    /// Read the whole stored map (bound-checked).
-    static func loadMap(from defaults: UserDefaults = .standard) -> [String: WorkoutRoute] {
-        decodeMap(defaults.data(forKey: defaultsKey))
-    }
-
-    /// The route for a finished workout, or nil if none was recorded.
-    static func load(startTs: Int, sport: String, from defaults: UserDefaults = .standard) -> WorkoutRoute? {
-        loadMap(from: defaults)[key(startTs: startTs, sport: sport)]
-    }
-
-    /// Persist `route` for a workout, evicting the oldest entries if the cap is exceeded. A no-op when the
-    /// route has no usable polyline (so we never store an empty placeholder — honest "no route").
-    static func store(_ route: WorkoutRoute, startTs: Int, sport: String,
-                      into defaults: UserDefaults = .standard) {
-        storeAll([(route, startTs, sport)], into: defaults)
-    }
-
-    /// Persist MANY routes in one blob rewrite.
-    ///
-    /// `store` reads, decodes, mutates, re-encodes and writes the whole map. That is right for the
-    /// recorder, which calls it once when a workout ends. An IMPORT calls it per workout, and the map is
-    /// capped at [maxRoutes], so N imported routes cost N full decode/encode cycles of a map that grows
-    /// to 400 entries: at roughly 7 KB per polyline (an hour at 1 Hz) a 500-workout first import churns
-    /// on the order of a gigabyte of JSON through `UserDefaults`, on a phone. Batching makes it one pass.
-    ///
-    /// Eviction is unchanged and applied ONCE after the whole batch, so an import that overflows the cap
-    /// drops the oldest by `startTs` exactly as a sequence of single stores would have — and since
-    /// imported history is older than anything recorded since, a large import evicts its own oldest
-    /// entries rather than the routes this device recorded.
-    static func storeAll(_ entries: [(route: WorkoutRoute, startTs: Int, sport: String)],
-                         into defaults: UserDefaults = .standard) {
-        let usable = entries.filter { !$0.route.polyline.isEmpty }
-        guard !usable.isEmpty else { return }
-        var map = loadMap(from: defaults)
-        for e in usable {
-            let k = key(startTs: e.startTs, sport: e.sport)
-            // The map holds the polyline only. Points go to their own key (`RoutePointStore`), so the map
-            // stays small enough for the every-read full decode its cap assumes.
-            var light = e.route
-            light.points = nil
-            map[k] = light
-            RoutePointStore.store(e.route.points, for: k, into: defaults)
-        }
-        if map.count > maxRoutes {
-            // Keys lead with the startTs, so a lexicographic sort by the numeric prefix evicts the oldest.
-            let ordered = map.keys.sorted { lhs, rhs in
-                (Int(lhs.split(separator: "|").first ?? "") ?? 0)
-                    < (Int(rhs.split(separator: "|").first ?? "") ?? 0)
-            }
-            for k in ordered.prefix(map.count - maxRoutes) {
-                map.removeValue(forKey: k)
-                // Evict the points with the route, or their keys would outlive it forever.
-                RoutePointStore.remove(for: k, from: defaults)
-            }
-        }
-        guard let data = encodeMap(map) else { return }
-        defaults.set(data, forKey: defaultsKey)
-    }
-
-    /// Remove a workout's route (used when a session is deleted; keeps the side-store from leaking).
-    static func remove(startTs: Int, sport: String, from defaults: UserDefaults = .standard) {
-        var map = loadMap(from: defaults)
-        RoutePointStore.remove(for: key(startTs: startTs, sport: sport), from: defaults)
-        guard map.removeValue(forKey: key(startTs: startTs, sport: sport)) != nil,
-              let data = encodeMap(map) else { return }
-        defaults.set(data, forKey: defaultsKey)
-    }
-
-    /// The route WITH its recorded point measurements, for the one caller that needs them (the HealthKit
-    /// route export). Everything that only draws the path uses `load`, which never touches the points.
-    static func loadWithPoints(startTs: Int, sport: String,
-                               from defaults: UserDefaults = .standard) -> WorkoutRoute? {
-        let k = key(startTs: startTs, sport: sport)
-        guard var route = loadMap(from: defaults)[k] else { return nil }
-        route.points = RoutePointStore.load(for: k, from: defaults)
-        return route
+    /// A stored route with its measurements. The distance is the length of the measured points when there
+    /// are any (what the recorder reported), else of the polyline.
+    init(stored: StoredRoute) {
+        let points = ActiveRouteStore.decode(stored.pointsJSON.map { Data($0.utf8) })
+        let path = points.map { $0.map { RouteMath.LatLng($0.lat, $0.lon) } } ?? RouteMath.decode(stored.polyline)
+        self.init(polyline: stored.polyline, distanceM: RouteMath.totalMeters(path), points: points)
     }
 }
 
@@ -618,7 +475,7 @@ final class GpsWorkoutRecorder: NSObject, ObservableObject {
 
     /// The encoded polyline + distance for the captured route, or nil when fewer than two points landed
     /// (honest: no route drawn unless points were actually captured). Used by `AppModel` to persist via
-    /// `RouteStore` when the session ends.
+    /// the workout row when the session ends.
     func capturedRoute() -> WorkoutRoute? {
         guard track.count >= 2 else { return nil }
         return WorkoutRoute(polyline: RouteMath.encode(track),

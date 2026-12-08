@@ -17,6 +17,20 @@ approximate; downloads are on the [Releases](https://github.com/NoopApp/noop/rel
 
 ---
 
+## Unreleased: a backup carries all of your data
+
+- **Workout routes are backed up.** iPhone and Mac now keep each GPS route on its workout in the database,
+  so it travels in a `.noopbak` and the 400-route limit is gone. Existing routes move over on first launch,
+  and importing a GPX, FIT or TCX file now keeps its map.
+- **More of what you logged survives a restore:** deleted sleeps and workouts stay deleted, and caffeine,
+  individual drinks, moments and sleep marks come back.
+- **Settings come back too:** journal list, units, Today and Sleep layouts, Key Metrics, notification and
+  automation preferences and experiments. Passwords, API keys and per-device settings are never exported.
+- **A backup from a newer version is refused** with a message, instead of being restored half-readable.
+- A backup still restores only on the platform that made it (iPhone/Mac or Android).
+
+---
+
 ## Unreleased: Garmin watches (experimental, all platforms)
 
 - **Pair a Garmin watch over its own protocol.** Add a device → Garmin watch walks through Pair Phone on
@@ -1283,7 +1297,7 @@ from data you already have, all framed honestly as wellness estimates rather tha
 ## 3.5.0 — Hand-correct your sleep times + smaller backups
 
 - **Sleep bed/wake editing (iPhone/Mac, #395):** the Sleep tab gains a pencil to hand-correct a night's Asleep/Woke times. The night is **re-staged from the raw sensor data** over the corrected window (real `SleepStager` for strap nights; stage-reclip for imported ones), and the edit is **durable** — a `userEdited` flag + a recompute guard drop any re-detected session that overlaps an edited night, so a later strap sync can't revert the correction. Two additive migrations (`userEdited`, `startTsAdjusted`); `startTs` stays the immutable detected key so editing the bedtime can't spawn a duplicate row. Imported WHOOP-export nights update the displayed session but keep verbatim export recovery/performance. Thanks @claypilat.
-- **Compressed `.noopbak` backups (#396):** exports are now a single-entry deflate ZIP (`noop-backup.sqlite` inside), typically 80–90% smaller — small enough to AirDrop/email. Both platforms produce and consume the same container; import sniffs ZIP-vs-raw magic bytes so older uncompressed backups still restore, and the failed-import rollback is preserved. Thanks @ujix.
+- **Compressed `.noopbak` backups (#396):** exports are now a single-entry deflate ZIP (`noop-backup.sqlite` inside), typically 80–90% smaller — small enough to AirDrop/email. Both platforms use the same container shape, but a backup restores only on the platform that made it; import sniffs ZIP-vs-raw magic bytes so older uncompressed backups still restore, and the failed-import rollback is preserved. Thanks @ujix.
 
 ---
 
