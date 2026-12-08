@@ -2,6 +2,7 @@ package com.noop.analytics
 
 import com.noop.data.EcgCaptureEntity
 import com.noop.data.EcgCaptureStore
+import com.noop.data.EcgRhythmStore
 import com.noop.protocol.EcgCaptureAssembler
 import com.noop.protocol.EcgRecord
 import kotlinx.coroutines.sync.Mutex
@@ -32,6 +33,20 @@ object EcgCaptureAnalyzer {
         deviceId: String,
         now: Long = System.currentTimeMillis() / 1000L,
     ): Int = refreshLock.withLock { refreshNow(store, deviceId, now) }
+
+    /**
+     * [refresh], then the rhythm pass. Only for a wearer who has accepted the rhythm consent.
+     * Swift twin: `EcgCaptureAnalyzer.refreshWithRhythm`.
+     */
+    suspend fun refreshWithRhythm(
+        store: EcgRhythmStore,
+        deviceId: String,
+        now: Long = System.currentTimeMillis() / 1000L,
+    ): Int = refreshLock.withLock {
+        val written = refreshNow(store, deviceId, now)
+        EcgRhythmPass.run(store, deviceId)
+        written
+    }
 
     private suspend fun refreshNow(store: EcgCaptureStore, deviceId: String, now: Long): Int {
         val timestamps = store.ecgRecordTimestamps(deviceId)
@@ -71,6 +86,22 @@ object EcgCaptureAnalyzer {
             }
         }
         return written
+    }
+
+    /**
+     * The analysis of one stored capture with the row's calibration, or null once retention has dropped its
+     * records. Swift twin: `EcgCaptureAnalyzer.load`.
+     */
+    suspend fun load(store: EcgCaptureStore, capture: EcgCaptureEntity): EcgCaptureAnalysis? {
+        val records = records(store, capture.deviceId, capture.startTs, capture.endTs)
+        if (records.isEmpty()) return null
+        val calibration = EcgRateCalibration(
+            status = EcgRateStatus.entries.firstOrNull { it.wire == capture.rateStatus } ?: EcgRateStatus.NO_REFERENCE,
+            rateHz = capture.sampleRateHz, confidence = capture.rateConfidence,
+            timingRateHz = EcgRateCalibrator.timing(records).first?.rateHz,
+            waveformHr = null, strapHr = null, rrHr = null,
+        )
+        return EcgCaptureAnalysis.analyze(records, calibration)
     }
 
     /** Swift twin: `EcgCaptureAnalyzer.records`. */

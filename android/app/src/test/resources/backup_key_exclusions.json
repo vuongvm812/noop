@@ -240,7 +240,8 @@
    "noop.coachMultimodal",
    "noop.coachSignals",
    "noop.onboarded",
-   "noop.rhythmConsentVersion"
+   "noop.rhythmConsentVersion",
+   "noopEcgRhythmConsentVersion"
   ],
   "Identifies this install's paired strap or phone": [
    "deviceId",

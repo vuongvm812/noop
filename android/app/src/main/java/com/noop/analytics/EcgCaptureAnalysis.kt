@@ -24,6 +24,16 @@ data class EcgCaptureAnalysis(
     /** Per entry of [rrMs]: true when it starts on the beat the entry before it ended on. */
     val rrFollows: List<Boolean> = emptyList(),
 ) {
+    /** [rrMs] split by usable stretch, so no successive difference is taken across a gap. */
+    val rrStretches: List<List<Double>>
+        get() {
+            val out = ArrayList<MutableList<Double>>()
+            for ((i, rr) in rrMs.withIndex()) {
+                if (i > 0 && rrFollows.getOrElse(i) { false }) out.last().add(rr) else out.add(mutableListOf(rr))
+            }
+            return out
+        }
+
     companion object {
         /** Bumped whenever the numbers this produces change, so stored captures are recomputed. */
         const val ANALYSIS_VERSION = 3

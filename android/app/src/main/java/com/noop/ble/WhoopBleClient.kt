@@ -68,6 +68,7 @@ import com.noop.protocol.WhoopGattServiceFamily
 import com.noop.protocol.whoopGattScanDecision
 import com.noop.protocol.toHexLower
 import com.noop.analytics.EcgCaptureAnalyzer
+import com.noop.analytics.EcgRhythmConsent
 import com.noop.analytics.Baselines
 import com.noop.analytics.BatterySocLine
 import com.noop.analytics.ConnectionReadout
@@ -4865,7 +4866,11 @@ class WhoopBleClient(
     private fun refreshEcgCaptures() {
         ioScope.launch {
             try {
-                EcgCaptureAnalyzer.refresh(repository, deviceId)
+                if (EcgRhythmConsent.isAccepted(com.noop.ui.NoopPrefs.of(context))) {
+                    EcgCaptureAnalyzer.refreshWithRhythm(repository, deviceId)
+                } else {
+                    EcgCaptureAnalyzer.refresh(repository, deviceId)
+                }
             } catch (e: kotlin.coroutines.cancellation.CancellationException) {
                 throw e
             } catch (t: Throwable) {

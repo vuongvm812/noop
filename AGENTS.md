@@ -25,6 +25,11 @@ endpoints) and VO₂ max into the local database. It does nothing until the user
 Garmin, stores tokens only, and relies on an unofficial API that may break. Its boundary is in
 [`docs/SCOPE.md`](docs/SCOPE.md); do not widen it without the owner.
 
+**This fork also adds an owner-approved AFib-style rhythm check of ECG captures**, overriding upstream #752:
+opt-in behind a versioned consent, on-device only, with a local notification at most once per capture, never
+worded as a diagnosis or as reassurance, and feeding no score or gate. Its boundary is the "AFib-style ECG
+rhythm check" section of [`docs/SCOPE.md`](docs/SCOPE.md); do not widen it without the owner.
+
 These are hard constraints, not preferences. A PR is out of scope if it:
 - adds a server, account, cloud dependency, or sends data off-device without the explicit user export
   boundary in [`docs/SCOPE.md`](docs/SCOPE.md) (including #1314's one-way self-hosted push and this fork's

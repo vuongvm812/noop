@@ -1892,6 +1892,7 @@ struct SettingsView: View {
         if showFiveMGControls || model.repo.activeDeviceIsOura { spo2CandidateCard }
         if model.repo.activeDeviceIsOura { ouraAllDayLiveHRCard }   // item 27
         if focusEcgOptIn || ecgOptIn || ecgPulseArrival || model.isWhoop5MG { ecgOptInCard.id(Self.ecgOptInAnchor) }
+        if ecgOptIn || model.isWhoop5MG || EcgRhythmConsent.isGiven() { ecgRhythmCard }
         sleepStagingCard
         rawSensorDiagnosticsCard
     }
@@ -1928,6 +1929,17 @@ struct SettingsView: View {
                     .foregroundStyle(StrandPalette.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+        }
+    }
+
+    /// The AFib-style rhythm check of ECG captures: its own consent, off until accepted.
+    private var ecgRhythmCard: some View {
+        SettingsSection(
+            icon: "waveform.path.ecg",
+            title: "Experimental · ECG rhythm check",
+            blurb: "Looks for an AFib-like beat pattern in each ECG reading. Unvalidated, not a medical device and not a diagnosis."
+        ) {
+            EcgRhythmSettingsRows()
         }
     }
 

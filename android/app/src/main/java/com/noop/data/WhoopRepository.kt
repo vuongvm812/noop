@@ -553,7 +553,7 @@ class WhoopRepository(
     private val transactor: Transactor = object : Transactor {
         override suspend fun <R> run(block: suspend () -> R): R = block()
     },
-) : EcgCaptureStore {
+) : EcgRhythmStore {
 
     override suspend fun ecgRecordTimestamps(deviceId: String): List<Long> = dao.ecgRecordTimestamps(deviceId)
 
@@ -638,6 +638,22 @@ class WhoopRepository(
         )
         if (next == stored) return@run false
         dao.upsertEcgCapture(next)
+        true
+    }
+
+    override suspend fun saveEcgRhythm(
+        basis: EcgCaptureEntity,
+        rhythmClass: String,
+        confidence: Double,
+        modelVersion: String,
+    ): Boolean = transactor.run {
+        val stored = dao.ecgCapturesAt(basis.deviceId, listOf(basis.startTs)).firstOrNull()
+        if (stored == null || !stored.sameBasis(basis)) return@run false
+        val row = stored.copy(
+            rhythmClass = rhythmClass, rhythmConfidence = confidence, rhythmModelVersion = modelVersion,
+        )
+        if (row == stored) return@run false
+        dao.upsertEcgCapture(row)
         true
     }
 

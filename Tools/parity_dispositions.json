@@ -3165,6 +3165,89 @@
       "identity_sha256": "69b0c1cec3f4117f55ba5686a0d361d5ce7f55706f3f0fed1c1bd2e748063a32",
       "platform": "kotlin",
       "rationale": "Room needs a named DAO query for the retention sweep of banked optical sub-seconds; the Swift twin is a SQL statement inside StreamStore's insert transaction, with no function of its own."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "identity": "swift\u0000Packages/StrandAnalytics/Sources/StrandAnalytics/EcgRhythmClassifier.swift::diffEdges",
+      "identity_sha256": "b1cb1bc1df2cf0c19880b30eb94642506a271c3f4273a8544e9c3a67816c97f9",
+      "platform": "swift",
+      "rationale": "Histogram edges of the rhythm classifier. Kotlin holds the same values as DIFF_EDGES, a doubleArrayOf the inventory does not read as a constant; the oracle test pins both."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "identity": "swift\u0000Packages/StrandAnalytics/Sources/StrandAnalytics/EcgRhythmClassifier.swift::weights",
+      "identity_sha256": "25da1983db6c174081ab161b264609bd2830c43f190a3d2567f3b49f1ede55f0",
+      "platform": "swift",
+      "rationale": "Model weights of the rhythm classifier. Kotlin holds the same values as WEIGHTS, a listOf the inventory does not read as a constant; the oracle test pins both."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "identity": "swift\u0000Packages/StrandAnalytics/Sources/StrandAnalytics/EcgRhythmPass.swift::alertMaxAgeSeconds",
+      "identity_sha256": "2754f0995e0a9937cde0466d8bc7fc05bfebc5bb6b7231eb2753fc1263b21454",
+      "platform": "swift",
+      "rationale": "Age limit of the AFib notification, which exists on Apple only: Android raises no rhythm alert."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/StrandAnalytics/Sources/StrandAnalytics/EcgRhythmPass.swift::alertCandidates/2#1",
+      "identity_sha256": "4a58a0074848d623785e67232f63d9fce796a79e437fa04118fb8ee74c4206a9",
+      "platform": "swift",
+      "rationale": "Selects captures for the AFib notification, which exists on Apple only: Android raises no rhythm alert."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/EcgRhythmStore.swift::claimEcgRhythmAlert/3#1",
+      "identity_sha256": "f33c434537710b2f7e2319247c02296cf3542135401bb1e6387a8a7b7ae7806b",
+      "platform": "swift",
+      "rationale": "Takes the one AFib notification of a capture. Android raises no rhythm alert, so it has nothing to claim."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/EcgRhythmStore.swift::releaseEcgRhythmAlert/3#1",
+      "identity_sha256": "040b062e8d4043ab5b33887cc263703ee3bfe18e0044d03ec3af3537ab375c0c",
+      "platform": "swift",
+      "rationale": "Gives back an AFib notification the system rejected. Android raises no rhythm alert."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/EcgCapture.kt::saveEcgRhythm/4#1",
+      "identity_sha256": "b0a6ed40345903c03543796e75d0a37de29a9294fa163b057ba7f613eafbcfbc",
+      "platform": "kotlin",
+      "rationale": "Interface declaration the capture pass tests against a fake. Swift passes the concrete WhoopStore, whose saveEcgRhythm pairs with the repository implementation."
+    },
+    {
+      "type": "out_of_scope_twin",
+      "kind": "add-unpaired-constant",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/analytics/EcgRhythmPass.kt::ACCEPTED_VERSION_KEY",
+      "identity_sha256": "659122d665976796dfa4566970883b222292b2f38f70787fa30d2b000ebbdae7",
+      "platform": "kotlin",
+      "rationale": "The rhythm consent's Kotlin twin. Swift's EcgRhythmConsent lives beside its screens in the app target, which the inventory does not scan.",
+      "twin_path": "Strand/Screens/EcgRhythmViews.swift"
+    },
+    {
+      "type": "out_of_scope_twin",
+      "kind": "add-unpaired-constant",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/analytics/EcgRhythmPass.kt::CURRENT_VERSION",
+      "identity_sha256": "7ad1e735c9608d3d0f991078b283496483eaad4b96d2fa2c7752404beef1cd71",
+      "platform": "kotlin",
+      "rationale": "The rhythm consent's Kotlin twin. Swift's EcgRhythmConsent lives beside its screens in the app target, which the inventory does not scan.",
+      "twin_path": "Strand/Screens/EcgRhythmViews.swift"
+    },
+    {
+      "type": "out_of_scope_twin",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/analytics/EcgRhythmPass.kt::isAccepted/1#1",
+      "identity_sha256": "9d95eb396a5ceca59fe36a66ace956682536b90034c2491d3256893f7a317329",
+      "platform": "kotlin",
+      "rationale": "The rhythm consent's Kotlin twin. Swift's EcgRhythmConsent lives beside its screens in the app target, which the inventory does not scan.",
+      "twin_path": "Strand/Screens/EcgRhythmViews.swift"
     }
   ]
 }

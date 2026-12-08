@@ -45,6 +45,7 @@ struct EcgCaptureDetailView: View {
             } else {
                 ProgressView()
             }
+            EcgRhythmSection(repo: repo, capture: capture)
             Text(String(localized: "Experimental. Not a medical ECG and not a diagnosis."))
                 .font(StrandFont.footnote)
                 .foregroundStyle(StrandPalette.textTertiary)

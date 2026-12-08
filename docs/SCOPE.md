@@ -22,7 +22,7 @@ above. They are out of scope **unless the project deliberately changes its scope
 
 | Feature (WHOOP parity) | Why it's out of scope | Ref |
 |---|---|---|
-| Possible-arrhythmia / diagnostic-style alerts | A medical-device-style claim. NOOP is explicitly **not a medical device** and must not tell a user they may have a health condition. | #752 |
+| Possible-arrhythmia / diagnostic-style alerts | A medical-device-style claim. NOOP is explicitly **not a medical device** and must not tell a user they may have a health condition. This fork overrides it for [ECG captures only](#fork-exception--afib-style-ecg-rhythm-check). | #752 |
 | Community feeds, team chat, social graph, leaderboards, cloud messaging | Require a **server, accounts, and an identity** — the opposite of anonymous and offline. | #755 |
 | Cloud- or account-dependent coaching / notification parity | Requires cloud identity and server sync. NOOP's coach is strictly bring-your-own-key and on-device. | — |
 | Anything requiring telemetry, an app-dependent/hosted server sync, user identity, or medical claims | Fails a hard constraint directly. The default-off self-hosted export below is the narrow exception: NOOP never depends on its receiver. | — |
@@ -90,6 +90,28 @@ deliberate exception to "no account, no cloud dependency", and it holds only whi
 
 It uses an **unofficial** interface that Garmin does not document or support. It needs a Garmin account,
 it can stop working without notice, and Garmin may rate-limit or block it.
+
+## Fork exception — AFib-style ECG rhythm check
+
+This fork's owner decided that NOOP may classify each banked WHOOP MG **ECG capture** for an atrial
+fibrillation-like beat pattern and raise a **local** notification. This deliberately **overrides upstream
+#752** and the "Possible-arrhythmia / diagnostic-style alerts" row above, for ECG captures only. The check
+is **unvalidated on the strap, not a medical device**, and can both miss AFib and false-alarm. It holds
+only while all of these do:
+
+- **Opt-in.** A one-time, versioned consent states those limits. Until it is accepted nothing is computed or
+  shown, and it can be revoked in Settings.
+- **Never reassurance.** A result without the pattern reads "No AFib-like pattern found in this N s
+  reading. A single reading cannot rule out AFib." No surface says normal, healthy or all clear.
+- **Never a diagnosis.** Every alert and result says so, and the detail screen points to emergency services
+  for symptoms such as chest pain or fainting.
+- **On-device only.** No network request, ever. The notification is local, at most once per capture,
+  respects system permission and an in-app switch, and is not raised for a reading older than seven days.
+- **Gated on signal.** Only a calibrated capture with at least 30 s of usable signal is classified.
+- **No downstream use.** No score, illness signal or other gate reads the result.
+
+It does not extend to optical (PPG) or overnight rhythm data: the Rhythm visualization stays descriptive and
+alert-free. See [ECG captures](ECG_CAPTURES.md#rhythm-check) for the method and its measured accuracy.
 
 ## Proposing a scope change
 

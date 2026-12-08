@@ -124,3 +124,17 @@ interface EcgCaptureStore {
      */
     suspend fun saveEcgBeatMetrics(row: EcgCaptureEntity): Boolean
 }
+
+/** The writer of the rhythm columns, beside the reads the rhythm pass needs. Swift twin: `EcgRhythmStore`. */
+interface EcgRhythmStore : EcgCaptureStore {
+    /**
+     * Store the rhythm result computed from [basis]. Nothing is written when the stored row has since changed
+     * basis, or already carries this result. True when the row changed.
+     */
+    suspend fun saveEcgRhythm(
+        basis: EcgCaptureEntity,
+        rhythmClass: String,
+        confidence: Double,
+        modelVersion: String,
+    ): Boolean
+}
