@@ -431,6 +431,8 @@ final class AppModel: ObservableObject {
             .removeDuplicates()
             .debounce(for: .seconds(2), scheduler: DispatchQueue.main)
             .sink { [weak self] _ in
+                // Judged here, not inside the Task, which could run after the manual sync has moved on.
+                guard self?.manualRecomputeCoversRefresh != true else { return }
                 Task { [weak self] in await self?.refreshAfterCompletedBackfill() }
             }
             .store(in: &hrCancellables)
@@ -546,7 +548,13 @@ final class AppModel: ObservableObject {
                 // only today's daytime HR changed. It's a pure backstop (every real update rescores via its
                 // own forced call above), so halving the cadence only delays the idle refresh of today's
                 // live Effort/steps; recovery/sleep are night-computed and unaffected.
-                try? await Task.sleep(nanoseconds: 1_800_000_000_000)  // 30 min backstop (#836 battery)
+                // A manual sync moves the anchor, so the next tick is 30 min after that recompute.
+                self.backstopAnchor = Date()
+                while !Task.isCancelled {
+                    let remaining = 1_800 - Date().timeIntervalSince(self.backstopAnchor)   // 30 min backstop (#836 battery)
+                    if remaining <= 0 { break }
+                    try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
+                }
             }
         }
     }
@@ -668,7 +676,10 @@ final class AppModel: ObservableObject {
         // witness (a METRICS file's VO2max is a metricSeries point), and the sync reports here only when it
         // downloaded something (#70).
         coordinator.onGarminHistoryStored = { [weak self] in
-            Task { @MainActor in await self?.refreshAfterCompletedBackfill(skipIfUnchanged: false, triggerLabel: "garmin-sync") }
+            Task { @MainActor in
+                guard self?.manualRecomputeCoversRefresh != true else { return }
+                await self?.refreshAfterCompletedBackfill(skipIfUnchanged: false, triggerLabel: "garmin-sync")
+            }
         }
         self.sourceCoordinator = coordinator
         syncGarminLiveDemand()   // a Live screen already open before the store finished opening
@@ -1549,18 +1560,180 @@ final class AppModel: ObservableObject {
                                    ouraActive: sourceCoordinator?.ouraSource != nil)
     }
 
-    /// Today's Refresh button (#93): sync whichever device is active, through that device's own manual
-    /// sync. Each target is gated on its own link, so a tap that races a disconnect is a logged no-op.
+    // MARK: - Manual sync
+
+    /// True from a user's Sync until the recompute it owes has been published.
+    @Published private(set) var manualSyncPending = false
+    private var manualSyncTask: Task<Void, Never>?
+    /// A Sync pressed while a recompute was already running owes another round.
+    private var manualSyncRequested = false
+    private var manualSyncAwaitingJobs = false
+    /// While a manual sync is still waiting on its jobs, the post-offload refreshes stand down: the forced
+    /// recompute that follows covers them. Not in the background, where the process may be suspended before
+    /// that recompute, so the ordinary path has to run and record its re-score debt.
+    private var manualRecomputeCoversRefresh: Bool {
+        manualSyncAwaitingJobs && !RescoreBackgroundScheduler.isBackgrounded
+    }
+    private var manualSyncImportsRunning = 0
+    /// The 30-minute analysis backstop counts from here; a manual recompute moves it.
+    private var backstopAnchor = Date()
+
+    #if os(iOS)
+    /// The foreground Apple Health import, and whether Health access allows one. Closures set by
+    /// `StrandiOSApp`, like `healthWriteBack`; nil on macOS and in tests.
+    var appleHealthImport: (() async -> Void)?
+    var appleHealthImportAvailable: (() -> Bool)?
+    #endif
+
+    /// Every user Sync enters here: sync the active device through its own manual sync, plus an inactive
+    /// Garmin watch and (iOS) Apple Health, then recompute every metric once they have gone quiet, however
+    /// they ended. Each device is gated on its own link, so a tap that races a disconnect still recomputes.
     /// Oura has no history request to make, so a ring is reconnected instead (#2305's console action).
-    /// The caller reloads Today afterwards, as pull-to-refresh does. Kotlin twin:
-    /// `AppViewModel.syncActiveDevice`.
+    /// Kotlin twin of the device kick only: `AppViewModel.syncActiveDevice`.
     func syncActiveDevice() {
-        switch todayRefreshSource {
-        case .whoop: ble.syncNow()
-        case .garmin: garminSyncNow()
-        case .oura: reconnectOuraRing()
-        case .huawei, .none: break
+        #if os(iOS)
+        let canImportHealth = appleHealthImport != nil && appleHealthImportAvailable?() == true
+        #else
+        let canImportHealth = false
+        #endif
+        let jobs = ManualSync.jobs(source: todayRefreshSource,
+                                   hasInactiveGarminWatch: sourceCoordinator?.inactiveGarminWatch != nil,
+                                   canImportAppleHealth: canImportHealth)
+        manualSyncPending = true
+        manualSyncRequested = true
+        manualSyncAwaitingJobs = true
+        var started: [ManualSync.Job] = []
+        var alreadyRunning: [ManualSync.Job] = []
+        for job in jobs {
+            switch startManualSyncJob(job) {
+            case .kicked: started.append(job)
+            case .alreadyRunning: alreadyRunning.append(job)
+            case .notStarted: break
+            }
         }
+        let waitingForStrap = jobs.contains(.device(.whoop)) && !live.backfilling && ble.hasPendingManualSync
+        live.append(log: ManualSync.kickLine(started: started, alreadyRunning: alreadyRunning,
+                                             waitingForStrap: waitingForStrap))
+        guard manualSyncTask == nil else { return }
+        manualSyncTask = Task { @MainActor [weak self] in
+            while let self, self.manualSyncRequested {
+                await self.awaitManualSyncJobs()
+                self.manualSyncRequested = false
+                self.manualSyncAwaitingJobs = false
+                await self.runManualRecompute()
+            }
+            self?.manualSyncPending = false
+            self?.manualSyncTask = nil
+        }
+    }
+
+    /// Returns once the recompute owed to the latest manual sync has been published.
+    func awaitManualSync() async {
+        await manualSyncTask?.value
+    }
+
+    private enum ManualSyncStart { case kicked, alreadyRunning, notStarted }
+
+    /// Start one job and report what was observed.
+    private func startManualSyncJob(_ job: ManualSync.Job) -> ManualSyncStart {
+        switch job {
+        case .device(.whoop):
+            let running = live.backfilling
+            ble.syncNow()
+            if running { return .alreadyRunning }
+            return live.backfilling ? .kicked : .notStarted
+        case .device(.garmin):
+            let running = garminSource?.hasSyncWork == true
+            garminSyncNow()
+            if running { return .alreadyRunning }
+            return garminSource?.hasSyncWork == true ? .kicked : .notStarted
+        case .device(.oura):
+            reconnectOuraRing()
+            return .kicked
+        case .device:
+            return .notStarted
+        case .inactiveGarminWatch:
+            if sourceCoordinator?.isSyncingInactiveGarmin == true { return .alreadyRunning }
+            return sourceCoordinator?.syncInactiveGarminWatch() == true ? .kicked : .notStarted
+        case .appleHealthImport:
+            #if os(iOS)
+            guard let run = appleHealthImport else { return .notStarted }
+            manualSyncImportsRunning += 1
+            Task { @MainActor [weak self] in
+                await run()
+                self?.manualSyncImportsRunning -= 1
+            }
+            return .kicked
+            #else
+            return .notStarted
+            #endif
+        }
+    }
+
+    private var manualSyncBusy: Bool {
+        manualSyncImportsRunning > 0
+            || live.backfilling
+            || (todayRefreshSource == .whoop && ble.hasPendingManualSync)   // only a WHOOP consumes it
+            || garminSource?.hasSyncWork == true
+            || sourceCoordinator?.isSyncingInactiveGarmin == true
+            || ouraLinkPhase == .connecting || ouraLinkPhase == .authenticating
+            || sourceCoordinator?.ouraSource?.hasSyncWork == true
+    }
+
+    private func awaitManualSyncJobs() async {
+        var waiter = ManualSync.Waiter()
+        let start = Date()
+        while true {
+            let elapsed = Date().timeIntervalSince(start)
+            if let due = waiter.observe(busy: manualSyncBusy, elapsed: elapsed) {
+                if due == .timedOut {
+                    live.append(log: "Sync: manual — something still reported itself running after \(Int(elapsed)) s; recomputing anyway")
+                }
+                return
+            }
+            try? await Task.sleep(nanoseconds: UInt64(ManualSync.pollSeconds * 1_000_000_000))
+        }
+    }
+
+    /// The forced full recompute a manual sync ends in. Never gated on the raw-data fingerprint, and in the
+    /// foreground never deferred; a Sync that ends in the background keeps the #1538 deferral.
+    private func runManualRecompute() async {
+        let start = DispatchTime.now().uptimeNanoseconds
+        await repo.refresh(days: 120)
+        // `analyzeRecent` only queues behind a running pass, so wait for it, or this round would report
+        // itself done before its own scores exist.
+        var waited = 0
+        while intelligence.computing && waited < 600 {
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            waited += 1
+        }
+        var scored = false
+        await RescoreBackgroundScheduler.run(passInProgress: intelligence.computing,
+                                             log: { [live] line in live.append(log: line) }) {
+            let queued = intelligence.computing
+            await intelligence.analyzeRecent(force: true, skipIfUnchanged: false, triggerLabel: "manual")
+            scored = !queued
+        }
+        // The pass covers Fitness Age; without one, refresh it from the stored history alone.
+        if !scored { _ = await intelligence.recomputeFitnessAgeOnly() }
+        await refreshV5Signals()
+        _ = await repo.racePredictions(persistHistory: true)
+        StressDayCurve.invalidate()
+        backstopAnchor = Date()
+        // The 120-day refresh above leaves `repo.days` cut short unless the pass reloaded it itself.
+        await repo.refresh()
+        repo.publishManualRecompute()
+        let ms = (DispatchTime.now().uptimeNanoseconds &- start) / 1_000_000
+        live.append(log: scored
+                    ? "Sync: manual recompute done in \(ms) ms"
+                    : "Sync: manual — re-score deferred or queued; other readouts refreshed in \(ms) ms")
+        #if os(iOS)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await WidgetSnapshot.publish(from: self)
+            await self.healthWriteBack?()
+        }
+        #endif
     }
 
     /// Re-issue the BLE realtime arm WITHOUT touching the ref-count , used when a fresh

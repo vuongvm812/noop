@@ -117,6 +117,9 @@ final class GarminSource: NSObject, ObservableObject {
     private let undecodedCapture: () -> Bool
     /// The Add Device wizard's scanner: lists watches into `discovered` and never connects.
     private let discoveryOnly: Bool
+    /// A history-only session opened by a user-pressed Sync: its on-ready sync is a manual one.
+    private let oneOffSync: Bool
+    private var appStateObservers: [NSObjectProtocol] = []
     private var sessionStartedMs: Int64?
 
     private var central: CBCentralManager!
@@ -156,6 +159,9 @@ final class GarminSource: NSObject, ObservableObject {
 
     // History sync state. `lastSyncAt` / `emptySyncStreak` persist per device so a relaunch keeps the floor.
     private var syncPreparing = false
+    private var pendingIngests = 0
+    /// A sync is being prepared, transferred or ingested. `syncing` alone covers only the transfer.
+    var hasSyncWork: Bool { syncPreparing || syncing || pendingIngests > 0 }
     private var heldResume: GarminSyncResume?
     private var periodicTimer: DispatchWorkItem?
     /// Files are ingested one at a time, in arrival order.
@@ -186,7 +192,8 @@ final class GarminSource: NSObject, ObservableObject {
          requestsCompression: Bool = GarminRadioPolicy.requestsCompression,
          undecodedCapture: @escaping () -> Bool = { false },
          discoveryOnly: Bool = false,
-         restoresState: Bool = true) {
+         restoresState: Bool = true,
+         oneOffSync: Bool = false) {
         self.deviceId = deviceId
         self.isFirstPairing = isFirstPairing
         self.markPaired = markPaired
@@ -205,7 +212,16 @@ final class GarminSource: NSObject, ObservableObject {
         self.requestsCompression = requestsCompression
         self.undecodedCapture = undecodedCapture
         self.discoveryOnly = discoveryOnly
+        self.oneOffSync = oneOffSync
         super.init()
+        // A one-off can be built by a background shortcut, where no app-state notification follows.
+        if oneOffSync {
+            #if canImport(UIKit)
+            foreground = UIApplication.shared.applicationState != .background
+            #elseif canImport(AppKit)
+            foreground = NSApplication.shared.isActive
+            #endif
+        }
         lastSyncAt = UserDefaults.standard.object(forKey: lastSyncAtKey) as? Double
         #if os(iOS)
         // iOS state restoration: CoreBluetooth relaunches the app into the background for this central
@@ -220,6 +236,10 @@ final class GarminSource: NSObject, ObservableObject {
         central = CBCentralManager(delegate: self, queue: nil)
         #endif
         observeAppState()
+    }
+
+    deinit {
+        for token in appStateObservers { NotificationCenter.default.removeObserver(token) }
     }
 
     // MARK: - LiveHRSource
@@ -400,9 +420,11 @@ final class GarminSource: NSObject, ObservableObject {
 
     private func enqueueIngest(_ file: GarminDownloadedFile) {
         let previous = ingestTail
+        pendingIngests += 1
         ingestTail = Task { @MainActor [weak self] in
             await previous?.value
             guard let self else { return }
+            defer { self.pendingIngests -= 1 }
             let stored = await self.ingest(file)
             self.say(!stored, stored ? "ingested \(file.key.label)" : "ingest failed for \(file.key.label); it stays new")
         }
@@ -507,7 +529,7 @@ final class GarminSource: NSObject, ObservableObject {
                         connectReadout.handshakeMs = Int(clock().nowMs - started)
                         sessionStartedMs = nil
                     }
-                    requestSync(.connect)
+                    requestSync(oneOffSync ? .manual : .connect)
                 case .busy:
                     // The link works; only GFDI is held elsewhere. No drop, no reconnect.
                     linkPhase = .busy
@@ -677,19 +699,20 @@ final class GarminSource: NSObject, ObservableObject {
         let active = NSApplication.didBecomeActiveNotification
         let inactive = NSApplication.didResignActiveNotification
         #endif
-        center.addObserver(forName: active, object: nil, queue: .main) { [weak self] _ in
+        let became = center.addObserver(forName: active, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.appStateChanged(foreground: true) }
         }
-        center.addObserver(forName: inactive, object: nil, queue: .main) { [weak self] _ in
+        let left = center.addObserver(forName: inactive, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.appStateChanged(foreground: false) }
         }
         // The capture toggle lives in UserDefaults; a change takes effect on the open session at once.
-        center.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+        let defaults = center.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.undecodedCapture() != self.capturing else { return }
                 self.applyLiveDemand()
             }
         }
+        appStateObservers = [became, left, defaults]
     }
 
     private func appStateChanged(foreground isForeground: Bool) {

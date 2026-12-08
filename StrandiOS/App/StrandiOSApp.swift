@@ -188,6 +188,19 @@ struct StrandiOSApp: App {
         model.healthWriteBack = { [weak bridge] in
             _ = await bridge?.writeBackAfterNewData()
         }
+        // A manual sync runs the same import as foreground entry. `sync` no-ops without authorization.
+        model.appleHealthImportAvailable = { [weak bridge] in
+            bridge?.refreshAuthIfPreviouslyGranted()
+            return bridge?.auth == .authorized
+        }
+        model.appleHealthImport = { [weak bridge, weak model] in
+            guard let bridge, let model else { return }
+            // `sync` returns at once while another pass owns the bridge, so wait for that pass first.
+            while bridge.syncing { try? await Task.sleep(nanoseconds: 500_000_000) }
+            await HealthSyncRefreshCoordinator.run(
+                sync: { await bridge.sync() },
+                refresh: { await model.refreshAfterAppleHealthSync(authorized: bridge.auth == .authorized) })
+        }
     }
 
     /// The Shortcut-import alert's presentation binding, hoisted OUT of the `.alert` chain.

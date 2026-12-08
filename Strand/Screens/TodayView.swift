@@ -1471,7 +1471,13 @@ struct TodayView: View {
     }
 
     var body: some View {
-        ScreenScaffold(title: scaffoldTitle, onRefresh: { await repo.refresh() },
+        ScreenScaffold(title: scaffoldTitle, onRefresh: {
+                           // A pull is a full manual sync, held until its recompute is published.
+                           // `AppModel.shared`, so Today does not observe AppModel's heartbeat churn.
+                           AppModel.shared?.syncActiveDevice()
+                           await AppModel.shared?.awaitManualSync()
+                           await repo.refresh()
+                       },
                        // PERF (scroll): lazy column so the scaffold materialises Today's content on demand.
                        // Today supplies its own inner eager VStack (below), so the staggered section reveal is
                        // unchanged, this only defers building the single inner stack until it scrolls in.

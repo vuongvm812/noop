@@ -5030,6 +5030,11 @@ public final class BLEManager: NSObject, ObservableObject {
     static let pendingManualSyncKey = "sync.pendingManualRequestedAt"
     static let pendingManualSyncTTL: TimeInterval = 600   // 10 min
 
+    /// A parked request is still waiting for the connect handshake.
+    var hasPendingManualSync: Bool {
+        Self.connectSyncTrigger(pendingManualRequestedAt: pendingManualSyncRequestedAt, now: Date()) == .manual
+    }
+
     /// Record that a manual sync was asked for before the link was ready.
     public func armPendingManualSync() {
         pendingManualSyncRequestedAt = Date()

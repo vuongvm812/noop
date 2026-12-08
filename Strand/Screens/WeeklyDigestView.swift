@@ -72,7 +72,7 @@ struct WeeklyDigestCard: View {
             }
         }
         // Reload when a pass rewrites the history (the day count moves) or the day rolls.
-        .task(id: "\(anchor)|\(repo.days.count)") {
+        .task(id: "\(anchor)|\(repo.days.count)|\(String(describing: repo.lastManualRecomputeAt))") {
             watch = await WeeklyDigestLoader.load(repo: repo, anchorDay: anchor)
             snapshotValues = await WeeklyDigestLoader.snapshotValues(repo: repo, anchorDay: anchor)
         }
@@ -115,7 +115,7 @@ struct WeeklyDigestView: View {
                 }
             }
         }
-        .task(id: "\(Repository.localDayKey(Date()))|\(repo.days.count)") {
+        .task(id: "\(Repository.localDayKey(Date()))|\(repo.days.count)|\(String(describing: repo.lastManualRecomputeAt))") {
             watch = await WeeklyDigestLoader.load(repo: repo, anchorDay: Repository.localDayKey(Date()))
             snapshotValues = await WeeklyDigestLoader.snapshotValues(repo: repo, anchorDay: Repository.localDayKey(Date()))
         }

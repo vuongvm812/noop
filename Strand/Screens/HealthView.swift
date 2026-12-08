@@ -149,17 +149,14 @@ private struct SyncStatusSection: View {
                 VStack(alignment: .leading, spacing: NoopMetrics.cardInnerSpacing) {
                     statusRow
 
-                    // Route the manual offload kick through the unified NOOP button system so the
-                    // label sits centred at controlHeight like every other primary control. Reaches
-                    // the BLE engine's gated entry point directly (same idiom as SettingsView's
-                    // `model.ble.enableWhoop5DeepData()`); BLEManager.syncNow() is the honest gate —
-                    // a no-op when no strap is connected or a sync is already running.
-                    NoopButton(live.backfilling ? "Syncing…" : "Sync now",
+                    // The unified NOOP button keeps the label centred at controlHeight like every
+                    // other primary control.
+                    NoopButton(live.backfilling || model.manualSyncPending ? "Syncing…" : "Sync now",
                                systemImage: "arrow.triangle.2.circlepath",
                                kind: .secondary, fullWidth: true) {
-                        model.ble.syncNow()
+                        model.syncActiveDevice()
                     }
-                    .disabled(!canSync)
+                    .disabled(!canSync || model.manualSyncPending)
                     .accessibilityLabel("Sync now")
                     .accessibilityHint(canSync
                         ? "Pulls your strap's stored history immediately, without waiting for the next automatic sync."
