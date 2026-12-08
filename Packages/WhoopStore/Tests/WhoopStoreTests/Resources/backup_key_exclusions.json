@@ -157,6 +157,7 @@
    "noopPuffinCapture",
    "noopPuffinExperiments",
    "noopWhoop5DeepData",
+   "noopEcgPulseArrival",
    "noopWhoop5Ecg"
   ],
   "Moved into the database, which the backup carries; the key is read only to migrate it": [

@@ -408,6 +408,13 @@ interface WhoopDao : DeviceRegistryDao {
     )
     suspend fun prunePpgWaveform(deviceId: String, keep: Int)
 
+    /** Drop optical sub-seconds older than the oldest waveform window still stored. */
+    @Query(
+        "DELETE FROM deviceMetricSample WHERE deviceId = :deviceId AND kind = :kind AND ts < " +
+            "(SELECT MIN(ts) FROM ppgWaveformSample WHERE deviceId = :deviceId)",
+    )
+    suspend fun prunePpgSubseconds(deviceId: String, kind: String)
+
     /**
      * Bound the ECG table to the newest [keep] records for [deviceId] (#2847 rolling retention). Same
      * shape and the same NEWEST-N semantic as [prunePpgWaveform] above, and here that also makes it

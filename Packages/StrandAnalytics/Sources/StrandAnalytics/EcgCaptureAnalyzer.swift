@@ -45,6 +45,7 @@ public enum EcgCaptureAnalyzer {
             if let same, overlapping.count == 1, same.endTs == end, same.recordCount == group.count,
                same.analysisVersion == EcgCaptureAnalysis.analysisVersion,
                !(same.sampleRateHz == nil && retryStatuses.contains(same.rateStatus) && now - end <= retrySeconds) {
+                try await EcgBeatMetrics.update(store: store, capture: same, now: now)
                 continue
             }
             // Retention has eaten the front of this reading: the stored row describes more than is left.
@@ -55,8 +56,10 @@ public enum EcgCaptureAnalyzer {
             let rr = try await store.ecgReferenceRr(deviceId: deviceId, from: start - rrLeadSeconds,
                                                     to: end + rrTailSeconds)
             let analysis = EcgCaptureAnalysis.analyze(records: records, referenceRrMs: rr)
-            let fresh = row(deviceId: deviceId, startTs: start, endTs: end, recordCount: group.count,
-                            analysis: analysis)
+            // One write carries the row with its pulse and morphology columns, so none can be left behind.
+            let derived = row(deviceId: deviceId, startTs: start, endTs: end, recordCount: group.count,
+                              analysis: analysis)
+            let fresh = try await EcgBeatMetrics.filled(store: store, capture: derived, analysis: analysis)
             if try await store.saveDerivedEcgCapture(fresh, replacingStartTs: overlapping.map(\.startTs)) {
                 written += 1
                 // The HRV columns describe the row just written, from the same analysis.

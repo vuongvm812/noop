@@ -478,7 +478,9 @@ struct MetricExplorerView: View {
     /// metric.id → whether its series is empty. Filled INCREMENTALLY by `probeEmptiness()`; a metric
     /// absent from the map simply has no empty-dot yet (rows never wait on it — see `MetricRow`).
     @State private var emptyByID: [String: Bool] = [:]
-    @State private var probedRefreshSeq: Int?
+    @State private var probedKey: String?
+    @AppStorage(PuffinExperiment.ecgPulseArrivalKey) private var showsEcgPulseArrival = false
+    private var probeKey: String { "\(repo.refreshSeq)|\(showsEcgPulseArrival)" }
     /// True while the empty-dot probe is still running its first pass. Drives a small inline progress
     /// hint in the header, never gating the rows: the catalog is static, so every row's label/icon/unit
     /// must paint immediately even before any series read returns (#199).
@@ -488,13 +490,13 @@ struct MetricExplorerView: View {
         #if os(macOS)
         // macOS: Explore is a standalone detail pane, so it owns its NavigationStack.
         NavigationStack { exploreScaffold }
-            .task(id: repo.refreshSeq) { await probeEmptiness(refreshSeq: repo.refreshSeq) }
+            .task(id: probeKey) { await probeEmptiness(key: probeKey) }
         #else
         // iOS: Explore is pushed INSIDE the More tab's NavigationStack. A nested NavigationStack made
         // tapping a metric bounce straight back to the More list (#199) — so use the ambient stack; the
         // rows push their detail with a direct closure-based NavigationLink (#38).
         exploreScaffold
-            .task(id: repo.refreshSeq) { await probeEmptiness(refreshSeq: repo.refreshSeq) }
+            .task(id: probeKey) { await probeEmptiness(key: probeKey) }
         #endif
     }
 
@@ -632,9 +634,9 @@ struct MetricExplorerView: View {
     /// publishing and the `Task.yield()` are gone with it: there is no longer a long sweep to interleave
     /// with layout, and one assignment publishes the lot. Rows still render their label / icon / unit
     /// without waiting on this — the map only ever ADDS a trailing dot.
-    private func probeEmptiness(refreshSeq: Int) async {
-        guard probedRefreshSeq != refreshSeq || emptyByID.isEmpty else { probing = false; return }
-        probedRefreshSeq = refreshSeq
+    private func probeEmptiness(key: String) async {
+        guard probedKey != key || emptyByID.isEmpty else { probing = false; return }
+        probedKey = key
         probing = true
         let nonEmpty = await repo.nonEmptyMetricIDs(MetricCatalog.all)
         guard !Task.isCancelled else { return }

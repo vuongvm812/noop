@@ -45,6 +45,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.noop.R
+import com.noop.ble.PuffinExperiment
 import com.noop.data.DailyMetric
 import com.noop.data.MoodStore
 import com.noop.data.WhoopRepository
@@ -231,6 +232,15 @@ private val hrvReadingMetrics: Map<String, MetricSpec> = mapOf(
         uiString(R.string.explore_category_heart), Palette.metricPurple, true, 0),
 )
 
+/** Derived on read from `ecgCapture`, not a metricSeries row. Swift twin: `MetricCatalog.ecgPulseArrivalKey`. */
+private const val ECG_PULSE_ARRIVAL_KEY = "ecg_pat_ms"
+
+private fun ecgPulseArrivalMetric() = MetricSpec(
+    ECG_PULSE_ARRIVAL_KEY, uiString(R.string.explore_metric_pulse_arrival_time), "ms",
+    uiString(R.string.explore_category_heart), Palette.metricRose, null, 0,
+    description = uiString(R.string.explore_metric_pulse_arrival_time_description),
+)
+
 // MARK: - A loaded series point (day string + value), oldest first.
 
 private data class SeriesPoint(val day: String, val value: Double)
@@ -315,6 +325,8 @@ fun TrendsExploreScreen(vm: AppViewModel) {
     // The full picker: built-ins first, then any extra metricSeries keys not already covered.
     // Known import/check-in keys get their proper titles/units/categories (matching the macOS
     // MetricCatalog); anything else falls back to a prettified key under "Other".
+    val context = LocalContext.current
+    val showsPulseArrival = remember { PuffinExperiment.from(context).ecgPulseArrival }
     val metrics = remember(extraKeys) {
         val builtInKeys = builtInMetrics.map { it.key }.toSet()
         val extras = extraKeys
@@ -334,7 +346,8 @@ fun TrendsExploreScreen(vm: AppViewModel) {
                     seriesSource = src,
                 )
             }
-        builtInMetrics + extras
+        val pulse = if (showsPulseArrival) listOf(ecgPulseArrivalMetric()) else emptyList()
+        builtInMetrics + pulse + extras
     }
 
     // Effort display scale (#268) , carried on the selected spec so the Effort column's value + unit
@@ -358,7 +371,12 @@ fun TrendsExploreScreen(vm: AppViewModel) {
     var loadedSeries by remember { mutableStateOf<List<SeriesPoint>>(emptyList()) }
     LaunchedEffect(selected.key, builtInDays) {
         val pick = selected.dailyPick
-        if (pick != null) {
+        if (selected.key == ECG_PULSE_ARRIVAL_KEY) {
+            loadedSeries = runCatching { vm.repo.ecgPulseArrivalSeries(deviceId, java.time.ZoneId.systemDefault()) }
+                .getOrDefault(emptyList())
+                .map { SeriesPoint(it.first, it.second) }
+            seriesKeyLoaded = selected.key
+        } else if (pick != null) {
             loadedSeries = builtInDays.mapNotNull { d ->
                 pick(d)?.takeIf { it.isFinite() }?.let { SeriesPoint(d.day, it) }
             }

@@ -3117,6 +3117,54 @@
       "identity_sha256": "cee367ee80a56ba2ffcbf7c0a743bb62585c44fb211d1f5f99dd787e8355faa6",
       "platform": "kotlin",
       "rationale": "Room needs an annotated DAO query for the HRV columns; Swift issues the same UPDATE inline in WhoopStore.saveEcgHrv and declares no separate function."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/EcgCapture.kt::ecgOpticalSamples/4#1",
+      "identity_sha256": "2a9671815a0602d5b7987e8a307d354d20554064b6b0920b9001e4f94b79b364",
+      "platform": "kotlin",
+      "rationale": "The capture pass reads through the Android-only EcgCaptureStore interface, which exists so JVM tests can fake Room; Swift passes WhoopStore itself and calls its stream readers (ppgWaveformSamples, deviceMetricSamples, saveEcgBeatMetrics) directly."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/EcgCapture.kt::ecgOpticalSubseconds/3#1",
+      "identity_sha256": "890b1e34ff1a5c1c60160c76dadc1de2e2bd2a5c6b92c1b3a7a77de86eaae426",
+      "platform": "kotlin",
+      "rationale": "The capture pass reads through the Android-only EcgCaptureStore interface, which exists so JVM tests can fake Room; Swift passes WhoopStore itself and calls its stream readers (ppgWaveformSamples, deviceMetricSamples, saveEcgBeatMetrics) directly."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/EcgCapture.kt::saveEcgBeatMetrics/1#1",
+      "identity_sha256": "161c01fdd31b3c2e0ca83825cdc446d5108012db5f3488582bab953bf2b9e758",
+      "platform": "kotlin",
+      "rationale": "The capture pass reads through the Android-only EcgCaptureStore interface, which exists so JVM tests can fake Room; Swift passes WhoopStore itself and calls its stream readers (ppgWaveformSamples, deviceMetricSamples, saveEcgBeatMetrics) directly."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/WhoopRepository.kt::ecgOpticalSamples/4#1",
+      "identity_sha256": "732e95ee006deb1b3d3eeb6262603c5cd1f626ff4f6b26144ee056c2c4e4b91c",
+      "platform": "kotlin",
+      "rationale": "The capture pass reads through the Android-only EcgCaptureStore interface, which exists so JVM tests can fake Room; Swift passes WhoopStore itself and calls its stream readers (ppgWaveformSamples, deviceMetricSamples, saveEcgBeatMetrics) directly."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/WhoopRepository.kt::ecgOpticalSubseconds/3#1",
+      "identity_sha256": "b849f065d489c7dd685c1d522cecf40a723bfbf8568423e079a8b2b9fab5a5ae",
+      "platform": "kotlin",
+      "rationale": "The capture pass reads through the Android-only EcgCaptureStore interface, which exists so JVM tests can fake Room; Swift passes WhoopStore itself and calls its stream readers (ppgWaveformSamples, deviceMetricSamples, saveEcgBeatMetrics) directly."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "kotlin\u0000android/app/src/main/java/com/noop/data/WhoopDao.kt::prunePpgSubseconds/2#1",
+      "identity_sha256": "69b0c1cec3f4117f55ba5686a0d361d5ce7f55706f3f0fed1c1bd2e748063a32",
+      "platform": "kotlin",
+      "rationale": "Room needs a named DAO query for the retention sweep of banked optical sub-seconds; the Swift twin is a SQL statement inside StreamStore's insert transaction, with no function of its own."
     }
   ]
 }

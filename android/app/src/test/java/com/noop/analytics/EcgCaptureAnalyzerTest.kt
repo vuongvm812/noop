@@ -3,6 +3,7 @@ package com.noop.analytics
 import com.noop.data.EcgCaptureEntity
 import com.noop.data.EcgCaptureStore
 import com.noop.data.EcgWaveformSampleEntity
+import com.noop.data.PpgWaveformSampleEntity
 import com.noop.protocol.EcgCaptureAssembler
 import com.noop.protocol.Whoop5Ecg
 import kotlinx.coroutines.runBlocking
@@ -17,12 +18,13 @@ class EcgCaptureAnalyzerTest {
     private val device = "my-whoop"
     private val base = 1_760_000_000L
 
-    private class FakeStore : EcgCaptureStore {
+    internal class FakeStore : EcgCaptureStore {
         val records = ArrayList<EcgWaveformSampleEntity>()
         val captures = ArrayList<EcgCaptureEntity>()
 
         var rr = emptyList<Double>()
         var recordReads = 0
+        var beatWrites = 0
 
         override suspend fun ecgRecordTimestamps(deviceId: String) = records.map { it.ts }.sorted()
         override suspend fun ecgCaptures(deviceId: String, limit: Int) =
@@ -32,6 +34,22 @@ class EcgCaptureAnalyzerTest {
             return records.filter { it.ts in from..to }.sortedBy { it.ts }
         }
         override suspend fun ecgReferenceRr(deviceId: String, from: Long, to: Long) = rr
+        var optical = emptyList<PpgWaveformSampleEntity>()
+        var subseconds = emptyMap<Long, Int>()
+        override suspend fun ecgOpticalSamples(deviceId: String, from: Long, to: Long, limit: Int) =
+            optical.filter { it.ts in from..to }.take(limit)
+        override suspend fun ecgOpticalSubseconds(deviceId: String, from: Long, to: Long) = subseconds
+        override suspend fun saveEcgBeatMetrics(row: EcgCaptureEntity): Boolean {
+            val stored = captures.firstOrNull { it.startTs == row.startTs && it.sameBasis(row) } ?: return false
+            val next = stored.copy(
+                pttMeanMs = row.pttMeanMs, pttSdMs = row.pttSdMs, prMs = row.prMs, qrsMs = row.qrsMs,
+                qtMs = row.qtMs, qtcMs = row.qtcMs, pWaveScore = row.pWaveScore,
+            )
+            if (next == stored) return false
+            captures[captures.indexOf(stored)] = next
+            beatWrites += 1
+            return true
+        }
         private fun put(row: EcgCaptureEntity, replacingStartTs: List<Long>) {
             captures.removeAll { it.startTs == row.startTs || it.startTs in replacingStartTs }
             captures.add(row)

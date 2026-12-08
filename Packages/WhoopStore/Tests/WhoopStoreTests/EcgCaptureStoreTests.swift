@@ -128,4 +128,24 @@ private extension WhoopStore {
     func putCapture(_ row: EcgCaptureRow) async throws {
         try syncWrite { db in try row.insert(db, onConflict: .replace) }
     }
+
+    /// One write carries a derived row's pulse and morphology; what it could not compute is kept.
+    func testMergeLetsFreshPulseAndMorphologyWinAndKeepsTheRest() {
+        var old = EcgCaptureRow(deviceId: "d", startTs: 10, endTs: 19, recordCount: 10, sampleCount: 5_000,
+                                sampleRateHz: 500, rateConfidence: 1, rateStatus: "calibrated", quality: 1,
+                                usableSeconds: 10, beatCount: 11, meanHr: 66, analysisVersion: 3)
+        var fresh = old
+        old.pttMeanMs = 200
+        old.pttSdMs = 5
+        old.prMs = 160
+        old.hrvRmssd = 30
+        fresh.prMs = 170
+        fresh.qrsMs = 90
+        let row = EcgCaptureRow.merged(fresh: fresh, old: old)
+        XCTAssertEqual([row.pttMeanMs, row.pttSdMs, row.prMs, row.qrsMs, row.qtMs, row.hrvRmssd],
+                       [200, 5, 170, 90, nil, 30])
+        fresh.analysisVersion = 4
+        let dropped = EcgCaptureRow.merged(fresh: fresh, old: old)
+        XCTAssertEqual([dropped.pttMeanMs, dropped.prMs, dropped.hrvRmssd], [nil, 170, nil])
+    }
 }

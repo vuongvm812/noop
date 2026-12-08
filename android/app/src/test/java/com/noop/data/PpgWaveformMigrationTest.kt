@@ -158,6 +158,7 @@ class PpgWaveformMigrationTest {
                 "insertV18Aux" -> listOf(1L)
                 "pruneV18Aux" -> Unit
                 "prunePpgWaveform" -> { sweeps.add((args[0] as String) to (args[1] as Int)); Unit }
+                "prunePpgSubseconds" -> Unit
                 else -> throw UnsupportedOperationException("unexpected DAO call ${method.name}")
             }
         } as WhoopDao

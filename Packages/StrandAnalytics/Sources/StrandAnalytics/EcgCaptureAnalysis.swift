@@ -10,7 +10,7 @@ import WhoopProtocol
 
 public struct EcgCaptureAnalysis: Equatable, Sendable {
     /// Bumped whenever the numbers this produces change, so stored captures are recomputed.
-    public static let analysisVersion = 2
+    public static let analysisVersion = 3
 
     public struct Span: Equatable, Sendable {
         /// First sample of the record in `samples`.

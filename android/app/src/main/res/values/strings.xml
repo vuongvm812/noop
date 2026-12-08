@@ -1899,6 +1899,10 @@
     <string name="explore_metric_carbs">Carbs</string>
     <string name="explore_metric_fat">Fat</string>
     <string name="explore_metric_mood">Mood</string>
+    <string name="explore_metric_pulse_arrival_time">Pulse arrival time</string>
+    <string name="explore_metric_pulse_arrival_time_description">Relative vascular timing from your ECG captures. Compare it only with your own readings.</string>
+    <string name="ecg_pulse_arrival_toggle">Pulse arrival time (experimental)</string>
+    <string name="ecg_pulse_arrival_blurb">Shows a relative vascular-timing trend in Explore. Needs the optical waveform: turn on the ECG raw-data gate before capturing.</string>
     <string name="explore_description_charge">How recovered you are, led by HRV versus your personal baseline.</string>
     <string name="explore_description_effort">Cardiovascular load for the day, on a 0-100 scale (was 0-21).</string>
     <string name="explore_description_rest">How restorative your sleep was: duration, efficiency, deep+REM, timing.</string>

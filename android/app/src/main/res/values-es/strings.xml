@@ -5141,4 +5141,8 @@
     <string name="backup_newer_schema">Esta copia de seguridad se creó con una versión más reciente de NOOP y no se puede restaurar aquí. Actualiza NOOP y vuelve a restaurarla. Tus datos actuales no se han modificado.</string>
     <string name="explore_metric_hrv_reading_wrist">Lectura de VFC (muñeca)</string>
     <string name="explore_metric_hrv_reading_ecg">Lectura de VFC (cierre ECG)</string>
+    <string name="explore_metric_pulse_arrival_time">Tiempo de llegada del pulso</string>
+    <string name="explore_metric_pulse_arrival_time_description">Tiempo vascular relativo a partir de tus capturas de ECG. Compáralo solo con tus propias lecturas.</string>
+    <string name="ecg_pulse_arrival_toggle">Tiempo de llegada del pulso (experimental)</string>
+    <string name="ecg_pulse_arrival_blurb">Muestra una tendencia vascular relativa en Explore. Necesita la señal óptica: activa la puerta de datos sin procesar de ECG antes de capturar.</string>
 </resources>

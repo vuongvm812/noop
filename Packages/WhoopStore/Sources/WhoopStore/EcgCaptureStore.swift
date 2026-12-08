@@ -3,7 +3,7 @@ import GRDB
 import WhoopProtocol
 
 /// One `ecgCapture` row: what NOOP derived from one banked ECG reading. The columns from `hrvRmssd`
-/// to `rhythmModelVersion` are written by analyses layered on top of this table; the capture pass leaves
+/// to `rhythmModelVersion` come from analyses layered on top of this table; building the row leaves
 /// them nil. Kotlin twin: `EcgCaptureEntity`. See docs/ECG_CAPTURES.md.
 public struct EcgCaptureRow: Equatable, Sendable, Codable, FetchableRecord, PersistableRecord {
     public static let databaseTableName = "ecgCapture"
@@ -67,7 +67,8 @@ public struct EcgCaptureRow: Equatable, Sendable, Codable, FetchableRecord, Pers
     }
 
     /// `fresh` carrying over what later analyses wrote on `old`. Results are dropped when the basis
-    /// changed, except `rhythmAlertedAt`: an alert already shown must not be shown again.
+    /// changed, except `rhythmAlertedAt`: an alert already shown must not be shown again. A pulse or
+    /// morphology value `fresh` already holds wins over the old one.
     /// Kotlin twin: `EcgCaptureEntity.merged`.
     public static func merged(fresh: EcgCaptureRow, old: EcgCaptureRow) -> EcgCaptureRow {
         var row = fresh
@@ -76,13 +77,13 @@ public struct EcgCaptureRow: Equatable, Sendable, Codable, FetchableRecord, Pers
         row.hrvRmssd = old.hrvRmssd
         row.hrvSdnn = old.hrvSdnn
         row.hrvBeats = old.hrvBeats
-        row.pttMeanMs = old.pttMeanMs
-        row.pttSdMs = old.pttSdMs
-        row.prMs = old.prMs
-        row.qrsMs = old.qrsMs
-        row.qtMs = old.qtMs
-        row.qtcMs = old.qtcMs
-        row.pWaveScore = old.pWaveScore
+        row.pttMeanMs = fresh.pttMeanMs ?? old.pttMeanMs
+        row.pttSdMs = fresh.pttSdMs ?? old.pttSdMs
+        row.prMs = fresh.prMs ?? old.prMs
+        row.qrsMs = fresh.qrsMs ?? old.qrsMs
+        row.qtMs = fresh.qtMs ?? old.qtMs
+        row.qtcMs = fresh.qtcMs ?? old.qtcMs
+        row.pWaveScore = fresh.pWaveScore ?? old.pWaveScore
         row.rhythmClass = old.rhythmClass
         row.rhythmConfidence = old.rhythmConfidence
         row.rhythmModelVersion = old.rhythmModelVersion
@@ -151,6 +152,29 @@ extension WhoopStore {
                 WHERE deviceId = ? AND startTs = ? AND recordCount = ?
                 """, arguments: [rmssd, sdnn, beats, deviceId, startTs, recordCount])
             return db.changesCount > 0
+        }
+    }
+
+    /// Store the pulse-arrival and morphology columns of `row`, only while the stored capture still has the
+    /// same basis. False when it changed, is gone, or already holds these values.
+    /// Kotlin twin: `WhoopRepository.saveEcgBeatMetrics`.
+    @discardableResult
+    public func saveEcgBeatMetrics(_ row: EcgCaptureRow) async throws -> Bool {
+        try syncWrite { db in
+            guard var stored = try EcgCaptureRow.fetchOne(db, sql: """
+                SELECT * FROM ecgCapture WHERE deviceId = ? AND startTs = ?
+                """, arguments: [row.deviceId, row.startTs]), stored.sameBasis(as: row) else { return false }
+            let before = stored
+            stored.pttMeanMs = row.pttMeanMs
+            stored.pttSdMs = row.pttSdMs
+            stored.prMs = row.prMs
+            stored.qrsMs = row.qrsMs
+            stored.qtMs = row.qtMs
+            stored.qtcMs = row.qtcMs
+            stored.pWaveScore = row.pWaveScore
+            if stored == before { return false }
+            try stored.update(db)
+            return true
         }
     }
 

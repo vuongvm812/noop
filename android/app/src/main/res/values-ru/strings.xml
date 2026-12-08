@@ -5290,4 +5290,8 @@
     <string name="backup_newer_schema">Эта резервная копия создана более новой версией NOOP, поэтому восстановить её здесь нельзя. Обновите NOOP и восстановите копию снова. Текущие данные не изменены.</string>
     <string name="explore_metric_hrv_reading_wrist">Измерение ВСР (запястье)</string>
     <string name="explore_metric_hrv_reading_ecg">Измерение ВСР (застёжка ЭКГ)</string>
+    <string name="explore_metric_pulse_arrival_time">Время прихода пульсовой волны</string>
+    <string name="explore_metric_pulse_arrival_time_description">Относительное сосудистое время по вашим записям ЭКГ. Сравнивайте только со своими значениями.</string>
+    <string name="ecg_pulse_arrival_toggle">Время прихода пульсовой волны (эксперимент)</string>
+    <string name="ecg_pulse_arrival_blurb">Показывает относительный сосудистый тренд в Explore. Нужен оптический сигнал: перед записью включите шлюз сырых данных ЭКГ.</string>
 </resources>

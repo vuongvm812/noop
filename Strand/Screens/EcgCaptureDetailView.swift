@@ -17,6 +17,14 @@ struct EcgCaptureDetailView: View {
     @State private var zoomOrigin: Double?
 
     var body: some View {
+        ScrollView {
+            content
+        }
+        .background(StrandPalette.surfaceBase.ignoresSafeArea())
+        .task { await load() }
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: NoopMetrics.space3) {
             Text(EcgCaptureText.date(capture.startTs))
                 .font(StrandFont.title2)
@@ -26,6 +34,7 @@ struct EcgCaptureDetailView: View {
                 chart(model)
                 controls(model)
                 legend(model)
+                EcgBeatSection(repo: repo, capture: capture, analysis: model.analysis)
             } else if loaded {
                 Text(EcgCaptureText.summary(capture))
                     .font(StrandFont.subhead)
@@ -40,12 +49,9 @@ struct EcgCaptureDetailView: View {
                 .font(StrandFont.footnote)
                 .foregroundStyle(StrandPalette.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
         }
         .padding(NoopMetrics.space4)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(StrandPalette.surfaceBase.ignoresSafeArea())
-        .task { await load() }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
     private func load() async {
