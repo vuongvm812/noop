@@ -66,7 +66,9 @@ final class SyncLiveActivityController {
                 }
             }
             .store(in: &cancellables)
-        live.$syncChunksThisSession
+        live.syncProgress.$shown
+            .map(\.chunks)
+            .removeDuplicates()
             .receive(on: DispatchQueue.main)
             .sink { [weak self, weak live] chunks in
                 guard let self, let live, live.backfilling else { return }
@@ -132,7 +134,7 @@ final class SyncLiveActivityController {
     // MARK: - Helpers
 
     private func syncing(_ live: LiveState) -> SyncActivityCopy.Line {
-        SyncActivityCopy.syncing(chunks: live.syncChunksThisSession, pagesBehind: live.pagesBehindAtConnect)
+        SyncActivityCopy.syncing(chunks: live.syncProgress.shown.chunks, pagesBehind: live.pagesBehindAtConnect)
     }
 
     private func state(_ line: SyncActivityCopy.Line) -> SyncActivityAttributes.ContentState {

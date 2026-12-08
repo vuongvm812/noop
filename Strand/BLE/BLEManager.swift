@@ -1520,8 +1520,11 @@ public final class BLEManager: NSObject, ObservableObject {
                                     await self?.archiveRejectedFrames(frames, trim: trim, family: family) ?? true
                                 },
                                 onChunk: { [weak self] decoded, console in
-                                    if decoded { self?.state.decodedChunksThisSession += 1 }
-                                    if console { self?.state.consoleChunksThisSession += 1 }
+                                    guard decoded || console else { return }
+                                    self?.state.syncProgress.update {
+                                        if decoded { $0.decoded += 1 }
+                                        if console { $0.console += 1 }
+                                    }
                                 },
                                 // Connection & Sync test mode (Test Centre): the cheap gate + tagged sink the
                                 // Backfiller checks before building any .connection diagnostic line. The gate is
@@ -2588,14 +2591,14 @@ public final class BLEManager: NSObject, ObservableObject {
         // "no banked history / charge to 100%". A fresh offload (count 0) keeps the honest guidance.
         backfiller.begin(family: selectedModel.deviceFamily, continuedAfterRows: consecutiveAutoContinues > 0)
         backfilling = true
-        state.backfilling = true
-        state.syncChunksThisSession = 0
-        state.rejectedFramesThisSession = 0
-        state.rejectedFramesUnarchived = 0
-        state.decodedChunksThisSession = 0
-        state.consoleChunksThisSession = 0
-        state.r22FlagsAccepted = 0
-        state.deepPacketsThisSession = 0
+        // Compared before assigning: a `@Published` write notifies every observer even when the value is
+        // unchanged, and a deep backlog begins up to ~24 sessions in a row.
+        if !state.backfilling { state.backfilling = true }
+        state.syncProgress.reset()
+        if state.rejectedFramesThisSession != 0 { state.rejectedFramesThisSession = 0 }
+        if state.rejectedFramesUnarchived != 0 { state.rejectedFramesUnarchived = 0 }
+        if state.r22FlagsAccepted != 0 { state.r22FlagsAccepted = 0 }
+        if state.deepPacketsThisSession != 0 { state.deepPacketsThisSession = 0 }
         historicalAckLogCounter = 0
         // Payload MUST be [0x00], NOT empty: verified on-device that this strap serves type-47 only with
         // [0x00] (empty → 0 frames on a clean stable link with ~2k records pending); the Mac ground-truth
@@ -2742,6 +2745,7 @@ public final class BLEManager: NSObject, ObservableObject {
     }
 
     private func exitBackfilling(reason: String) {
+        state.syncProgress.flush()   // the final count, not the last coalesced one
         guard backfilling else { return }
         backfilling = false
         state.backfilling = false
@@ -6397,13 +6401,11 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
         backfilling = false
         state.backfilling = false
         state.historyPendingSync = false   // #1164: a stale "pending" must not outlive the link
-        state.syncChunksThisSession = 0
+        state.syncProgress.reset()
         // A mid-sync disconnect bypasses exitBackfilling, so clear the reject counters here too —
         // otherwise a stale non-zero count survives until the next beginBackfill. (#77/#91)
         state.rejectedFramesThisSession = 0
         state.rejectedFramesUnarchived = 0
-        state.decodedChunksThisSession = 0
-        state.consoleChunksThisSession = 0
         state.r22FlagsAccepted = 0
         state.deepPacketsThisSession = 0
         lastOffloadFrameAt = nil   // #174: don't carry a stale cooldown reference into the next session

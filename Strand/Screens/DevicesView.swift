@@ -228,8 +228,8 @@ private struct DevicesContent: View {
                     // backfill. Distinct from the strap firmware build shown as FW.
                     liveHistoryLayout: (device.status == .active && live.connected) ? live.strapRange?.firmwareLayout : nil,
                     // #987: clock latch + frame freshness + the 1970/71 RTC warning, active card only.
-                    liveClockLine: device.status == .active ? strapClockState?.line : nil,
-                    liveClockWarning: device.status == .active ? strapClockState?.warning : nil,
+                    clockFeed: device.status == .active ? live.logFeed : nil,
+                    liveClock: { strapClockState },
                     onMakeActive: { switchTarget = device },
                     onRename: { renameDraft = device.nickname ?? device.displayName; renameTarget = device },
                     onRemove: { removeTarget = device },
@@ -647,6 +647,11 @@ private struct DeviceSyncStatusCard: View {
     @EnvironmentObject private var live: LiveState
 
     var body: some View {
+        Observing(live.syncProgress) { _ in card }
+    }
+
+    @ViewBuilder
+    private var card: some View {
         switch SyncChipState.resolve(live: live) {
         case .syncing(let chunks, _):
             statusCard(
@@ -779,13 +784,15 @@ private struct DeviceCard: View {
     var liveFirmware: String? = nil
     /// The active+connected strap's observed banked-history record layout (`hist_version`).
     var liveHistoryLayout: Int? = nil
-    /// #987: the active+connected strap's clock-state line ("Clock latched: yes · last frame 12s ago"),
-    /// nil for every other card. Built by the parent off the same pure ConnectionReadout parsers the
-    /// Test Centre Connection panel binds, so the two readouts can never disagree.
-    var liveClockLine: String? = nil
-    /// #987: the plain-words warning when the strap RTC reads ~1970/71 (never set, so it banks no
-    /// history) - the single most common "no history" root cause, surfaced where the user looks first.
-    var liveClockWarning: String? = nil
+    /// The log the clock state is scanned from, so a new line re-evaluates just those rows. nil for every
+    /// card but the active one.
+    var clockFeed: LogFeed? = nil
+    /// #987: the active+connected strap's clock-state line ("Clock latched: yes · last frame 12s ago") and
+    /// the plain-words warning when the strap RTC reads ~1970/71 (never set, so it banks no history) - the
+    /// single most common "no history" root cause, surfaced where the user looks first. Built by the parent
+    /// off the same pure ConnectionReadout parsers the Test Centre Connection panel binds, so the two
+    /// readouts can never disagree.
+    var liveClock: () -> (line: String, warning: String?)? = { nil }
     var dimmed: Bool = false
     var onMakeActive: () -> Void
     var onRename: () -> Void
@@ -814,6 +821,23 @@ private struct DeviceCard: View {
     /// Hard-delete: purge the registry entry itself (and its data), so a duplicate/stale strap can be
     /// removed from the list for good rather than lingering in "Removed" forever (#1193). Archived-only.
     var onForget: (() -> Void)? = nil
+
+    @ViewBuilder
+    private func clockRows(_ clock: (line: String, warning: String?)?) -> some View {
+        if let clockLine = clock?.line {
+            Text(clockLine)
+                .font(StrandFont.footnote)
+                .foregroundStyle(StrandPalette.textTertiary)
+                .accessibilityLabel(clockLine)
+        }
+        if let warning = clock?.warning {
+            Text(warning)
+                .font(StrandFont.footnote)
+                .foregroundStyle(StrandPalette.statusWarning)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel(warning)
+        }
+    }
 
     /// The card's visible content. The required `body` wraps this in the whole-card liquid press button +
     /// the ⋮ menu overlay.
@@ -885,18 +909,8 @@ private struct DeviceCard: View {
                 // #987: strap clock state for the active+connected strap - "clock latched" + frame
                 // freshness, with the plain amber 1970/71 warning when the RTC was never set (the strap
                 // banks no history in that state, which otherwise looks like a NOOP sync bug).
-                if let clockLine = liveClockLine {
-                    Text(clockLine)
-                        .font(StrandFont.footnote)
-                        .foregroundStyle(StrandPalette.textTertiary)
-                        .accessibilityLabel(clockLine)
-                }
-                if let warning = liveClockWarning {
-                    Text(warning)
-                        .font(StrandFont.footnote)
-                        .foregroundStyle(StrandPalette.statusWarning)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityLabel(warning)
+                if let clockFeed {
+                    Observing(clockFeed) { _ in clockRows(liveClock()) }
                 }
 
                 HStack(spacing: 6) {

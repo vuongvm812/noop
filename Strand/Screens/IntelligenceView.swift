@@ -266,7 +266,7 @@ struct IntelligenceView: View {
 private struct IntelSyncingNote: View {
     @EnvironmentObject private var live: LiveState
     var body: some View {
-        if live.backfilling { SyncingHistoryNote(chunks: live.syncChunksThisSession) }
+        if live.backfilling { Observing(live.syncProgress) { SyncingHistoryNote(chunks: $0.shown.chunks) } }
     }
 }
 

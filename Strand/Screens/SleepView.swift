@@ -2604,7 +2604,7 @@ private struct SleepFreshnessNote: View {
         )
         switch status {
         case .syncing:
-            SyncingHistoryNote(chunks: live.syncChunksThisSession)
+            Observing(live.syncProgress) { SyncingHistoryNote(chunks: $0.shown.chunks) }
         case .calculating:
             DataPendingNote(title: "Calculating last night's sleep…",
                             message: "Your strap history is in. NOOP is detecting and staging the night now.",

@@ -227,7 +227,7 @@ struct LiveView: View {
                         SourceBadge(connectionModeBadge, tint: connectionModeColor)
                     }
                     if live.backfilling {
-                        SourceBadge("SYNCING \(live.syncChunksThisSession)", tint: StrandPalette.metricCyan)
+                        syncingBadge
                     }
                     Spacer(minLength: 8)
                     LiveHeaderStats(activeConnection: activeConnection, activeIsWhoop: activeIsWhoop,
@@ -240,7 +240,7 @@ struct LiveView: View {
                             SourceBadge(connectionModeBadge, tint: connectionModeColor)
                         }
                         if live.backfilling {
-                            SourceBadge("SYNCING \(live.syncChunksThisSession)", tint: StrandPalette.metricCyan)
+                            syncingBadge
                         }
                         Spacer(minLength: 0)
                     }
@@ -248,6 +248,12 @@ struct LiveView: View {
                                     deviceName: activeDeviceName)
                 }
             }
+        }
+    }
+
+    private var syncingBadge: some View {
+        Observing(live.syncProgress) { progress in
+            SourceBadge("SYNCING \(progress.shown.chunks)", tint: StrandPalette.metricCyan)
         }
     }
 
@@ -1169,11 +1175,14 @@ private struct LiveSignalTrustRail: View {
     }
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 168), spacing: NoopMetrics.gap)],
-                  spacing: NoopMetrics.gap) {
-            ForEach(Array(signalTiles.enumerated()), id: \.element.id) { idx, tile in
-                SignalTrustTile(tile: tile)
-                    .staggeredAppear(index: idx)
+        // The history-sync tile states the chunk counts, which change on their own object.
+        Observing(live.syncProgress) { _ in
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 168), spacing: NoopMetrics.gap)],
+                      spacing: NoopMetrics.gap) {
+                ForEach(Array(signalTiles.enumerated()), id: \.element.id) { idx, tile in
+                    SignalTrustTile(tile: tile)
+                        .staggeredAppear(index: idx)
+                }
             }
         }
     }
@@ -1201,7 +1210,7 @@ private struct LiveSignalTrustRail: View {
 
     private var syncDetail: String {
         if let err = live.lastSyncError { return err }
-        if live.backfilling { return String(localized: "\(live.decodedChunksThisSession) decoded, \(live.consoleChunksThisSession) console") }
+        if live.backfilling { return String(localized: "\(live.syncProgress.shown.decoded) decoded, \(live.syncProgress.shown.console) console") }
         return live.lastSyncedAt == nil ? String(localized: "No completed offload yet") : String(localized: "Last offload completed")
     }
 
@@ -1226,7 +1235,7 @@ private struct LiveSignalTrustRail: View {
                   tint: connectionModeColor,
                   frac: activeConnection && live.encryptedBond ? 1 : activeConnection ? 0.66 : ringStreaming ? 0.66 : live.connected ? 0.33 : nil),
             .init(title: String(localized: "History sync"),
-                  value: live.backfilling ? String(localized: "\(live.syncChunksThisSession) chunks") : LiveSyncFormat.lastSyncLabel(live.lastSyncedAt),
+                  value: live.backfilling ? String(localized: "\(live.syncProgress.shown.chunks) chunks") : LiveSyncFormat.lastSyncLabel(live.lastSyncedAt),
                   detail: syncDetail,
                   icon: "clock.arrow.circlepath",
                   tint: live.backfilling ? StrandPalette.metricCyan : StrandPalette.textSecondary,
@@ -1294,30 +1303,13 @@ private struct ActiveWorkoutLive: View {
 
 /// The strap log + export controls + Test Centre link. Wrapped in the liquid frosted card style.
 ///
-/// This observes `LiveState` rather than scoping anything: a published change there invalidates every
-/// observer, so what this card controls is the COST of its own re-evaluation, not whether it happens.
+/// This observes `LiveState`, so any published change there re-evaluates the card. A log line is not one:
+/// it publishes on `LiveState.logFeed`, which only `LiveLogTail` observes.
 private struct LiveLogCard: View {
-    /// How many trailing lines the card RENDERS. The buffer stays `LiveState.maxLogLines` (5,000) and Copy /
-    /// Save / the export still read all of it, so nothing is lost by drawing less.
-    ///
-    /// #2521: this card used to render the whole buffer in a non-lazy `VStack`, so every appended line built
-    /// and diffed up to 5,000 rows while the visible viewport is 200pt, about fifteen lines. A history drain
-    /// plus a re-score burst emits hundreds of lines a minute, and the 80%-of-a-core CPU limit is per
-    /// process, so that cost landed on the main thread and the app was killed with `cpu_resource_fatal`
-    /// while it was not even frontmost.
-    private static let renderedTailLines = 200
-
     @EnvironmentObject private var live: LiveState
     @EnvironmentObject private var model: AppModel
-    /// Backgrounded, nothing is on screen to keep current, and a `LiveState` publish still re-evaluates this
-    /// body because an `ObservableObject` invalidates every observer on ANY published change, not only the
-    /// property a view reads. So what is cut is the COST of that re-evaluation, which is what the CPU limit
-    /// measures: roughly fifteen built rows instead of five thousand, and none at all here.
-    ///
-    /// Not free, to be exact about what remains: the header, the `Divider` and the `NavigationLink` are still
-    /// built per line, and `NavigationLink(destination:)` constructs `TestCentreView()` eagerly, which
-    /// evaluates its `@State` defaults (three `UserDefaults` reads). Microseconds against the five thousand
-    /// `Text` views this removes, but the place to look first if a background cost survives this.
+    /// Backgrounded, nothing is on screen to keep current, so the log tail is not built at all and log
+    /// publishes re-evaluate nothing here: the CPU limit measures that cost.
     ///
     /// Gated on `.background` rather than `!= .active` deliberately: `.inactive` is also when iOS takes the
     /// app-switcher snapshot, and blanking the log there would be visible for no benefit. The kill needs
@@ -1367,44 +1359,8 @@ private struct LiveLogCard: View {
         .background(NoopPanelSurface(cornerRadius: 22, surfaceOpacity: cardOpacity))
     }
 
-    /// The tail of the log, lazily.
-    ///
-    /// The slice comes from `LiveState.renderedTail`, which snapshots the buffer so a lazily-realized row
-    /// cannot index a trimmed array. Its indices are ABSOLUTE positions in `live.log`, which is what makes
-    /// them usable as identity: BETWEEN trims, appending a line leaves every other row's id alone, so SwiftUI adds one row
-    /// and drops one instead of re-identifying the list. A trim still renumbers, because `Array.removeFirst`
-    /// shifts every element down, but that is once per `LiveState.trimSlack` lines and now touches 200 ids
-    /// rather than rebuilding 5,000 rows.
-    ///
-    /// The old `id: \.offset` over `Array(live.log.enumerated())` paid on every line instead: a fresh
-    /// 5,000-element array allocated per body evaluation, and a non-lazy `VStack` that built every row even
-    /// though the 200pt viewport shows about fifteen.
-    ///
-    /// `scrollTo` still addresses the true last index, which is always inside the tail.
     private var logScroller: some View {
-        let tail = LiveState.renderedTail(live.log, tailLines: Self.renderedTailLines)
-        return ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 2) {
-                    ForEach(tail.indices, id: \.self) { idx in
-                        Text(tail[idx]).font(StrandFont.mono)
-                            .foregroundStyle(StrandPalette.textSecondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .id(idx)
-                    }
-                }
-            }
-            #if os(iOS)
-            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-            #endif
-            .frame(height: 200)
-            // On `logRevision`, not `log.count` (#2547). The revision is monotonic and ticks exactly once per
-            // coalesced publish; the count plateaus while the ring trims, so it can stay equal across an
-            // append and skip a scroll.
-            .onChangeCompat(of: live.logRevision) { _ in
-                if let last = live.log.indices.last { proxy.scrollTo(last, anchor: .bottom) }
-            }
-        }
+        LiveLogTail(feed: live.logFeed)
     }
 
     // MARK: - Strap-log export (issue #17 — let macOS users share the log for bug reports)
@@ -1423,6 +1379,38 @@ private struct LiveLogCard: View {
             let extra = await DebugDataDiagnostics.dynamicLines(repo: model.repo)
             FileExport.exportText(live.exportableLogText(extraHeaderLines: extra),
                                   suggestedName: FileExport.timestampedName("noop-strap-log", ext: "txt"))
+        }
+    }
+}
+
+/// The newest log lines, lazily: the only part of the Live screen that observes the log.
+///
+/// It draws `LogFeed`'s bounded copy (#2521), so a lazily realised row cannot index a trimmed buffer, and
+/// the ids are line numbers, so an append adds one row and drops one instead of re-identifying the list.
+private struct LiveLogTail: View {
+    @ObservedObject var feed: LogFeed
+
+    var body: some View {
+        let tail = feed.snapshot
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    ForEach(tail.ids, id: \.self) { id in
+                        Text(tail.line(id)).font(StrandFont.mono)
+                            .foregroundStyle(StrandPalette.textSecondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .id(id)
+                    }
+                }
+            }
+            #if os(iOS)
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            #endif
+            .frame(height: 200)
+            // On the revision, not the line count (#2547): the count plateaus at the tail's size.
+            .onChangeCompat(of: feed.snapshot.revision) { _ in
+                if let last = feed.snapshot.ids.last { proxy.scrollTo(last, anchor: .bottom) }
+            }
         }
     }
 }

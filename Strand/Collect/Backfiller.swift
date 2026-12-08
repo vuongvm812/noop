@@ -37,6 +37,10 @@ extension WhoopStore: BackfillAtomicStoreWriting {}
 ///   await setCursor(strap_trim) →
 ///   ackTrim (link-layer confirmed ack to strap)
 ///
+/// Nothing else sits between the last durable write and the ack: the chunk's log-only figures are computed
+/// with the decode off the main actor, and its log lines are written after the ack, because the strap holds
+/// the next chunk until the ack arrives.
+///
 /// When nothing has to land between the rows and the cursor (no reject archive, no raw capture) and the
 /// store supports it, the first and third steps are ONE transaction. That only removes a state a crash
 /// could leave behind (rows durable, cursor stale); the cursor still never leads the rows, and the ack
@@ -646,6 +650,16 @@ final class Backfiller {
         let persisted: Result<(hr: Int, rr: Int, events: Int, battery: Int,
                                spo2: Int, skinTemp: Int, resp: Int, gravity: Int), Error>
         let cursorIncluded: Bool
+        // Figures that only the tallies and the log read, made here so the ack does not wait on the main
+        // actor for them.
+        let clockDiagLine: String?
+        let rrCensus: RrEmissionStats.Result
+        let rrSpan: (lo: Int, hi: Int)?
+        let tally: (rows: Int, motion: Int, nights: Set<Int>)?
+        /// Per `hist_version` in the chunk, whether ANY of its records carried a scoreable signal.
+        let signalByVersion: [Int: Bool]
+        let firstVersion: Int?
+        let allFramesIntact: Bool
     }
 
     private func finishChunk(unix: UInt32, trim: UInt32, endFrame: [UInt8]) async {
@@ -679,12 +693,12 @@ final class Backfiller {
            last.clockOffset == clockOffset,
            Backfiller.sameChunkData(last.frames, frames, family: family) {
             sessionDuplicateChunks += 1
-            if sessionDuplicateChunks == 1 {
-                log?("Backfill: the strap re-sent a chunk already stored and acked (trim=\(trim)) - acking again without storing it twice.")
-            }
             if !frames.isEmpty { onChunk?(last.decoded, last.console) }
             ackTrim(trim, endData)
             lastAckedTrim = trim
+            if sessionDuplicateChunks == 1 {
+                log?("Backfill: the strap re-sent a chunk already stored and acked (trim=\(trim)) - acking again without storing it twice.")
+            }
             return
         }
         lastStoredChunk = nil
@@ -693,6 +707,11 @@ final class Backfiller {
         var chunkDecoded = false
         var chunkConsole = false
         var chunkFullyStored = true
+        // This chunk's log lines, written once: on the way out, so they follow the ack on the way that sends
+        // one, or just ahead of the line that says why the ack is held, so the log reads in causal order.
+        var diagnostics: (() -> Void)?
+        func flushDiagnostics() { diagnostics?(); diagnostics = nil }
+        defer { flushDiagnostics() }
 
         if !frames.isEmpty {
             // type-47 HISTORICAL_DATA carries its OWN real-unix timestamp — extractHistoricalStreams
@@ -721,6 +740,8 @@ final class Backfiller {
             let store = self.store
             let mayWriteCursor = !persistStalled && !enableRawCapture
             let archives = rejectedSink != nil
+            chunkIndex += 1
+            let chunkNumber = chunkIndex
             let d = await Task.detached(priority: .userInitiated) { () -> DecodedChunk in
                 let parsed = frames.map { parseFrame($0, family: fam) }
                 let decoded = extractFn(parsed, dev, wall, fam, oldest, newest)
@@ -739,138 +760,165 @@ final class Backfiller {
                 } catch {
                     persisted = .failure(error)
                 }
+                // #1008: per-chunk clock basis + R-R packing. The session summary logs only the FIRST
+                // chunk's correlation, which cannot show the offset moving across a long offload nor
+                // separate "the same beats arrived twice" from "one record stamped 8 intervals on one
+                // second". Log-only.
+                let clockDiagLine = ChunkClockDiag.line(chunk: chunkNumber, deviceClockRef: dev,
+                                                        wallClockRef: wall,
+                                                        rrTimestamps: decoded.rr.map(\.ts))
+                // #1008/#1118: census the batch as the decoder emitted it — every other R-R number is
+                // taken after the ON CONFLICT key has already absorbed part of it.
+                let rrCensus = RrEmissionStats.compute(decoded.rr.map { (ts: $0.ts, rrMs: $0.rrMs) })
+                let rrTs = decoded.rr.map(\.ts)
+                let rrSpan = rrTs.min().flatMap { lo in rrTs.max().map { (lo: lo, hi: $0) } }
+                let tally = (try? persisted.get()).map {
+                    Backfiller.chunkTally(counts: $0, timestamps: decoded.gravity.map(\.ts) + decoded.hr.map(\.ts))
+                }
+                // Asked of the LAYOUT, not of one record (#1992): a layout carries a signal when ANY of
+                // its records did, so one thin or off-wrist record cannot condemn it.
+                var signalByVersion: [Int: Bool] = [:]
+                var firstVersion: Int?
+                for p in parsed {
+                    guard let v = p.parsed["hist_version"]?.intValue else { continue }
+                    if firstVersion == nil { firstVersion = v }
+                    let carries = p.parsed["heart_rate"] != nil
+                        || p.parsed["gravity_x"] != nil
+                        || p.parsed["ppg_waveform"] != nil
+                    signalByVersion[v] = (signalByVersion[v] ?? false) || carries
+                }
+                let allFramesIntact = zip(frames, parsed).allSatisfy { frame, p in
+                    Backfiller.isConsoleFrame(frame, family: fam) || (p.ok && p.crcOK != false)
+                }
                 return DecodedChunk(parsed: parsed, decoded: decoded, rejected: rejected,
-                                    persisted: persisted, cursorIncluded: atomic != nil)
+                                    persisted: persisted, cursorIncluded: atomic != nil,
+                                    clockDiagLine: clockDiagLine, rrCensus: rrCensus, rrSpan: rrSpan,
+                                    tally: tally, signalByVersion: signalByVersion,
+                                    firstVersion: firstVersion, allFramesIntact: allFramesIntact)
             }.value
             let parsed = d.parsed
-            // #1008: per-chunk clock basis + R-R packing. The session summary logs only the FIRST chunk's
-            // correlation, which cannot show the offset moving across a long offload nor separate "the same
-            // beats arrived twice" from "one record stamped 8 intervals on one second". Log-only.
-            chunkIndex += 1
-            if let l = ChunkClockDiag.line(chunk: chunkIndex,
-                                           deviceClockRef: ref.device,
-                                           wallClockRef: ref.wall,
-                                           rrTimestamps: d.decoded.rr.map(\.ts)) {
-                log?(l)
-            }
-            // Observability (PR #241): log which layout this strap emits on a HEALTHY sync too — the
-            // unmapped-version path below only fires for layouts NOOP can't decode, so a normal log
-            // never revealed v18/v24/v25/v26. Once per distinct layout this session.
-            if let v = parsed.lazy.compactMap({ $0.parsed["hist_version"]?.intValue }).first,
-               loggedLayoutVersions.insert(v).inserted {
-                log?("Backfill: historical records use layout v\(v)")
-                // UNIVERSAL clock-drift: bank the layout so the export's universal clock-drift line is
-                // firmware-aware on every export (not only Connection mode). Unconditional observability.
-                firmwareLayout?(v)
-                // Connection test mode: the firmware layout as a compact tagged line. Gated zero-cost.
-                //
-                // "Decodable" is asked of `historicalLayoutSupport`, the same function the #1992 line
-                // below uses, rather than of a second field list. It used to be that field list, and
-                // #2847 made the two contradict each other: a layout can now decode into its own stream
-                // while carrying none of the three named signals, so the line would print
-                // "UNMAPPED (no motion/HR decoded)" for v16 while the line below reported that NOOP
-                // decodes and stores it. One function means they cannot disagree again.
-                emitConnection({
-                    let carries = parsed.contains {
-                        $0.parsed["heart_rate"] != nil || $0.parsed["gravity_x"] != nil
-                            || $0.parsed["ppg_waveform"] != nil
-                    }
-                    let support = historicalLayoutSupport(version: v, family: family,
-                                                          hasHeartRate: carries, hasGravity: false,
-                                                          hasPpgWaveform: false)
-                    return ConnectionTrace.firmwareLine(version: v, decodable: support != .unmapped)
-                }())
-            }
-            // SpO2 RE dump (PR #945, reimplemented): while the Connection test mode is on, dump a few FULL
-            // historical records + their mapped raw SpO2 channels so an offline pass can tell whether the
-            // strap banks a COMPUTED SpO2 (a byte tracking the WHOOP app's nightly %) vs only the raw
-            // red/IR ADC we already decode. Log-only and bounded per session across chunks (`spo2Dumped`,
-            // reset in begin); zero-cost when the mode is off (one Bool short-circuit). Only genuine
-            // historical records (a decoded `unix`) spend the sample budget - the strap's type-50 console
-            // frames carry no record bytes to correlate. Records dump whether or not they carry SpO2
-            // channels, so "nothing banked" is provable too. Never a user-facing number (never-fabricate;
-            // the #194 lesson). Twin of the Android Backfiller emit.
-            if spo2Dumped < Spo2ReTrace.maxSamples, spo2Examined < Spo2ReTrace.maxExamined,
-               connectionActive(), let connectionLog {
-                for (raw, p) in zip(frames, parsed) where spo2Dumped < Spo2ReTrace.maxSamples {
-                    if spo2Examined >= Spo2ReTrace.maxExamined { break }
-                    spo2Examined += 1
-                    guard let unix = p.parsed["unix"]?.intValue else { continue }
-                    // Stratify by layout: without this the first chunk's dominant layout eats the whole
-                    // budget and the rare, still-unmapped one never gets a frame. See `maxPerVersion`.
-                    let ver = p.parsed["hist_version"]?.intValue ?? -1
-                    let dumpedForVer = spo2DumpedByVersion[ver] ?? 0
-                    if dumpedForVer >= Spo2ReTrace.maxPerVersion { continue }
-                    connectionLog(Spo2ReTrace.recordLine(
-                        frame: raw,
-                        version: p.parsed["hist_version"]?.intValue,
-                        unix: unix,
-                        red: p.parsed["spo2_red"]?.intValue,
-                        ir: p.parsed["spo2_ir"]?.intValue,
-                        skinRaw: p.parsed["skin_temp_raw"]?.intValue))
-                    spo2DumpedByVersion[ver] = dumpedForVer + 1
-                    spo2Dumped += 1
-                }
-            }
-            // Diagnostic (#1992, was #30): a historical record whose firmware version we have no field map
-            // for bails out of decode entirely — no HR, no R-R, no GRAVITY — so sleep (which is gravity/
-            // motion-driven) can never be computed from it, even though the offload "completes". Surface
-            // each unmapped version once so the user's strap log reveals what their firmware emits.
-            //
-            // TWO facts, not one (#1992). Whether the layout decodes is asked of the 5/MG dispatch table;
-            // whether the record carries anything scoreable stays the field test. The single old line said
-            // "doesn't decode yet" for both, which was wrong for v20 — and simply suppressing it there
-            // would have dropped the half that IS true, leaving a user with unstaged nights and nothing
-            // in the log saying why. See `historicalLayoutSupport` and its tests.
-            //
-            // Asked of the LAYOUT, not of one record. The conclusion is about a firmware layout, so it is
-            // taken over every record of that version in the chunk: a layout counts as carrying a signal
-            // when ANY of its records did. Judging it on whichever record happened to come first would let
-            // one thin or off-wrist v18 record condemn v18 for the rest of the session — the old form had
-            // that same hole, and it is worse now that the verdict names a specific reason.
-            var signalByVersion: [Int: Bool] = [:]
-            for p in parsed {
-                guard let v = p.parsed["hist_version"]?.intValue else { continue }
-                let carries = p.parsed["heart_rate"] != nil
-                    || p.parsed["gravity_x"] != nil
-                    || p.parsed["ppg_waveform"] != nil
-                signalByVersion[v] = (signalByVersion[v] ?? false) || carries
-            }
-            for (v, carriesSignal) in signalByVersion.sorted(by: { $0.key < $1.key }) {
-                guard !loggedUnmappedVersions.contains(v) else { continue }
-                let support = historicalLayoutSupport(
-                    version: v, family: family,
-                    hasHeartRate: carriesSignal, hasGravity: false, hasPpgWaveform: false)
-                guard support != .supported else { continue }
-                loggedUnmappedVersions.insert(v)
-                switch support {
-                case .unmapped:
-                    log?("Historical records use firmware layout v\(v), which NOOP doesn't decode yet: those records carry no heart rate or motion, so any night made only of them can't be staged from the strap. A strap emitting a mix of layouts still stages the nights it can. Please report this (issue #1992).")
-                case .decodesWithoutNamedSignal:
-                    log?("Historical records use firmware layout v\(v). NOOP decodes it, but these records carry no per-second heart rate and no motion (they hold raw sensor channels nothing scores yet), so any night made only of them can't be staged from the strap. A strap emitting a mix of layouts still stages the nights it can. Please report this (issue #1992).")
-                case .decodesIntoItsOwnStream:
-                    // No "please report this". The layout decodes, its payload is stored whole, and
-                    // nothing is scored from it on purpose, so there is no defect to report and the
-                    // #1992 line would be asking for a report about working software.
-                    log?("Historical records use firmware layout v\(v): a flash-banked ECG reading. NOOP stores these records whole and reads nothing from them (issue #752) - no rhythm interpretation, no alerts. Nothing is missing and nothing needs reporting.")
-                case .supported:
-                    break
-                }
-            }
             let decoded = d.decoded
+            let rejected = d.rejected
+            chunkDecoded = !decoded.isEmpty
+            chunkConsole = decoded.isEmpty && rejected.isEmpty
+            // False when any record was rejected, failed integrity or was dropped for its timestamp.
+            chunkFullyStored = rejected.isEmpty && decoded.droppedImplausible == 0 && d.allFramesIntact
+            // Tally this chunk's outcome so a completed-but-empty session is distinguishable from a
+            // caught-up one (#77 family): did it decode sensor rows, and was it console-only?
+            onChunk?(!decoded.isEmpty, decoded.isEmpty && rejected.isEmpty)
+            // The session tallies are updated here, before any further await, because the session's end
+            // reads them; only what they have to SAY waits in `diagnostics`.
             // #520: accumulate the motion-magnitude diagnostic across the session; logged once at the
             // session boundary by BLEManager, never per chunk. Merge logic lives in WhoopProtocol so it is
             // covered by swift-packages CI — this app-target file is not.
             sessionDynAccel.merge(decoded.dynAccel)
-            // #547: surface a bad-clock strap. extractHistoricalStreams DROPPED any record whose own unix
-            // timestamp was implausible (far-past / bogus-2027 / future-dated) before it could pollute the
-            // DB. Log it (once it's accrued at least one this session, on the first chunk that sees it) so
-            // the user's strap log explains why a clock-broken strap banks fewer rows than expected — this
-            // is the strap's clock, not a NOOP decode bug. Observability only; the gate already did the work.
-            if decoded.droppedImplausible > 0 {
-                let wasZero = sessionDroppedImplausible == 0
-                sessionDroppedImplausible += decoded.droppedImplausible
-                if wasZero {
+            let firstImplausible = decoded.droppedImplausible > 0 && sessionDroppedImplausible == 0
+            sessionDroppedImplausible += decoded.droppedImplausible
+            var newUnhandledTypes: [(String, Int)] = []
+            for (typeName, n) in decoded.unhandledPacketTypes.sorted(by: { $0.key < $1.key }) {
+                if sessionUnhandledPacketTypes[typeName] == nil { newUnhandledTypes.append((typeName, n)) }
+                sessionUnhandledPacketTypes[typeName, default: 0] += n
+            }
+            rejectFramesSeen += rejected.count
+            var progressLine: String?
+            diagnostics = { [self] in
+                if let l = d.clockDiagLine { log?(l) }
+                // Observability (PR #241): log which layout this strap emits on a HEALTHY sync too — the
+                // unmapped-version path below only fires for layouts NOOP can't decode, so a normal log
+                // never revealed v18/v24/v25/v26. Once per distinct layout this session.
+                if let v = d.firstVersion,
+                   loggedLayoutVersions.insert(v).inserted {
+                    log?("Backfill: historical records use layout v\(v)")
+                    // UNIVERSAL clock-drift: bank the layout so the export's universal clock-drift line is
+                    // firmware-aware on every export (not only Connection mode). Unconditional observability.
+                    firmwareLayout?(v)
+                    // Connection test mode: the firmware layout as a compact tagged line. Gated zero-cost.
+                    //
+                    // "Decodable" is asked of `historicalLayoutSupport`, the same function the #1992 line
+                    // below uses, rather than of a second field list. It used to be that field list, and
+                    // #2847 made the two contradict each other: a layout can now decode into its own stream
+                    // while carrying none of the three named signals, so the line would print
+                    // "UNMAPPED (no motion/HR decoded)" for v16 while the line below reported that NOOP
+                    // decodes and stores it. One function means they cannot disagree again.
+                    emitConnection({
+                        let carries = parsed.contains {
+                            $0.parsed["heart_rate"] != nil || $0.parsed["gravity_x"] != nil
+                                || $0.parsed["ppg_waveform"] != nil
+                        }
+                        let support = historicalLayoutSupport(version: v, family: family,
+                                                              hasHeartRate: carries, hasGravity: false,
+                                                              hasPpgWaveform: false)
+                        return ConnectionTrace.firmwareLine(version: v, decodable: support != .unmapped)
+                    }())
+                }
+                // SpO2 RE dump (PR #945, reimplemented): while the Connection test mode is on, dump a few FULL
+                // historical records + their mapped raw SpO2 channels so an offline pass can tell whether the
+                // strap banks a COMPUTED SpO2 (a byte tracking the WHOOP app's nightly %) vs only the raw
+                // red/IR ADC we already decode. Log-only and bounded per session across chunks (`spo2Dumped`,
+                // reset in begin); zero-cost when the mode is off (one Bool short-circuit). Only genuine
+                // historical records (a decoded `unix`) spend the sample budget - the strap's type-50 console
+                // frames carry no record bytes to correlate. Records dump whether or not they carry SpO2
+                // channels, so "nothing banked" is provable too. Never a user-facing number (never-fabricate;
+                // the #194 lesson). Twin of the Android Backfiller emit.
+                if spo2Dumped < Spo2ReTrace.maxSamples, spo2Examined < Spo2ReTrace.maxExamined,
+                   connectionActive(), let connectionLog {
+                    for (raw, p) in zip(frames, parsed) where spo2Dumped < Spo2ReTrace.maxSamples {
+                        if spo2Examined >= Spo2ReTrace.maxExamined { break }
+                        spo2Examined += 1
+                        guard let unix = p.parsed["unix"]?.intValue else { continue }
+                        // Stratify by layout: without this the first chunk's dominant layout eats the whole
+                        // budget and the rare, still-unmapped one never gets a frame. See `maxPerVersion`.
+                        let ver = p.parsed["hist_version"]?.intValue ?? -1
+                        let dumpedForVer = spo2DumpedByVersion[ver] ?? 0
+                        if dumpedForVer >= Spo2ReTrace.maxPerVersion { continue }
+                        connectionLog(Spo2ReTrace.recordLine(
+                            frame: raw,
+                            version: p.parsed["hist_version"]?.intValue,
+                            unix: unix,
+                            red: p.parsed["spo2_red"]?.intValue,
+                            ir: p.parsed["spo2_ir"]?.intValue,
+                            skinRaw: p.parsed["skin_temp_raw"]?.intValue))
+                        spo2DumpedByVersion[ver] = dumpedForVer + 1
+                        spo2Dumped += 1
+                    }
+                }
+                // Diagnostic (#1992, was #30): a historical record whose firmware version we have no field map
+                // for bails out of decode entirely — no HR, no R-R, no GRAVITY — so sleep (which is gravity/
+                // motion-driven) can never be computed from it, even though the offload "completes". Surface
+                // each unmapped version once so the user's strap log reveals what their firmware emits.
+                //
+                // TWO facts, not one (#1992). Whether the layout decodes is asked of the 5/MG dispatch table;
+                // whether the record carries anything scoreable stays the field test. The single old line said
+                // "doesn't decode yet" for both, which was wrong for v20 — and simply suppressing it there
+                // would have dropped the half that IS true, leaving a user with unstaged nights and nothing
+                // in the log saying why. See `historicalLayoutSupport` and its tests.
+                for (v, carriesSignal) in d.signalByVersion.sorted(by: { $0.key < $1.key }) {
+                    guard !loggedUnmappedVersions.contains(v) else { continue }
+                    let support = historicalLayoutSupport(
+                        version: v, family: family,
+                        hasHeartRate: carriesSignal, hasGravity: false, hasPpgWaveform: false)
+                    guard support != .supported else { continue }
+                    loggedUnmappedVersions.insert(v)
+                    switch support {
+                    case .unmapped:
+                        log?("Historical records use firmware layout v\(v), which NOOP doesn't decode yet: those records carry no heart rate or motion, so any night made only of them can't be staged from the strap. A strap emitting a mix of layouts still stages the nights it can. Please report this (issue #1992).")
+                    case .decodesWithoutNamedSignal:
+                        log?("Historical records use firmware layout v\(v). NOOP decodes it, but these records carry no per-second heart rate and no motion (they hold raw sensor channels nothing scores yet), so any night made only of them can't be staged from the strap. A strap emitting a mix of layouts still stages the nights it can. Please report this (issue #1992).")
+                    case .decodesIntoItsOwnStream:
+                        // No "please report this". The layout decodes, its payload is stored whole, and
+                        // nothing is scored from it on purpose, so there is no defect to report and the
+                        // #1992 line would be asking for a report about working software.
+                        log?("Historical records use firmware layout v\(v): a flash-banked ECG reading. NOOP stores these records whole and reads nothing from them (issue #752) - no rhythm interpretation, no alerts. Nothing is missing and nothing needs reporting.")
+                    case .supported:
+                        break
+                    }
+                }
+                // #547: surface a bad-clock strap. extractHistoricalStreams DROPPED any record whose own unix
+                // timestamp was implausible (far-past / bogus-2027 / future-dated) before it could pollute the
+                // DB. Log it (once it's accrued at least one this session, on the first chunk that sees it) so
+                // the user's strap log explains why a clock-broken strap banks fewer rows than expected — this
+                // is the strap's clock, not a NOOP decode bug. Observability only; the gate already did the work.
+                if firstImplausible {
                     // #324: append the epoch SPAN of the dropped block + how far off it sits, so the strap log
                     // shows WHETHER the whole banked range is future-dated (safe to fast-forward-discard) or
                     // just a slice. `droppedImplausibleOldestTs/NewestTs` are the records' OWN dated values
@@ -881,22 +929,18 @@ final class Backfiller {
                         now: Int(Date().timeIntervalSince1970))
                     log?("Backfill: dropped record(s) with an implausible timestamp (trim=\(trim))\(span) — the strap's clock is wrong (records dated far in the past or future), so those samples were skipped rather than misfiled onto the wrong day. Fully charge and reconnect the strap so its clock re-syncs.")
                 }
-            }
-            // #324: the strap RTC-state events (RTC_LOST / BOOT / SET_RTC) the #547 gate dropped for a bad
-            // own-timestamp — the GROUND TRUTH that the clock reset. Sparse (not per-record), so log each as
-            // it appears; the bad `rawTs` is the future/past base the RTC jumped to.
-            let nowForRtc = Int(Date().timeIntervalSince1970)
-            for ev in decoded.droppedRtcEvents {
-                log?("Backfill: strap reported \(ev.kind) with an implausible own-timestamp \(BadClockDiagnostics.isoDay(ev.rawTs)) (\(BadClockDiagnostics.hoursOffset(ev.rawTs, now: nowForRtc)) vs now) — the strap's RTC reset to a wrong base (#324/#928); this is the ground-truth cause of the future-dated banking, not a NOOP decode bug.")
-            }
-            // #891: packet types this chunk carried that the decoder has no case for. Logged the first
-            // time each type appears so a long offload stays readable. This is the only place such a
-            // record becomes visible: `default:` drops it and `rejectedHistoricalRecords` archives only
-            // type-47, so without this line an offload full of an unmapped type reports a clean sync.
-            for (typeName, n) in decoded.unhandledPacketTypes.sorted(by: { $0.key < $1.key }) {
-                let firstSighting = sessionUnhandledPacketTypes[typeName] == nil
-                sessionUnhandledPacketTypes[typeName, default: 0] += n
-                if firstSighting {
+                // #324: the strap RTC-state events (RTC_LOST / BOOT / SET_RTC) the #547 gate dropped for a bad
+                // own-timestamp — the GROUND TRUTH that the clock reset. Sparse (not per-record), so log each as
+                // it appears; the bad `rawTs` is the future/past base the RTC jumped to.
+                let nowForRtc = Int(Date().timeIntervalSince1970)
+                for ev in decoded.droppedRtcEvents {
+                    log?("Backfill: strap reported \(ev.kind) with an implausible own-timestamp \(BadClockDiagnostics.isoDay(ev.rawTs)) (\(BadClockDiagnostics.hoursOffset(ev.rawTs, now: nowForRtc)) vs now) — the strap's RTC reset to a wrong base (#324/#928); this is the ground-truth cause of the future-dated banking, not a NOOP decode bug.")
+                }
+                // #891: packet types this chunk carried that the decoder has no case for. Logged the first
+                // time each type appears so a long offload stays readable. This is the only place such a
+                // record becomes visible: `default:` drops it and `rejectedHistoricalRecords` archives only
+                // type-47, so without this line an offload full of an unmapped type reports a clean sync.
+                for (typeName, n) in newUnhandledTypes {
                     log?("Backfill: the strap sent \(n) record(s) of packet type \(typeName), which this " +
                          "decoder has no rows for — they are being dropped. If \(typeName) is not a name " +
                          "you recognise, this is a firmware record type NOOP has never mapped: please " +
@@ -917,79 +961,60 @@ final class Backfiller {
                         log?(line)
                     }
                 }
-            }
-            // Diagnostic (#77): the AGGREGATE silent-loss case — frames arrived but produced no rows at
-            // all (CRC fail / unmapped layout / out-of-range timestamp), so this chunk persists nothing
-            // yet still acks below and the strap trims past it. The per-version log above only catches
-            // unmapped layouts; this catches CRC drops too. Observability only — behaviour unchanged
-            // (not acking would wedge the offload on a re-send loop). Surfaces in the user's strap log.
-            // Classify FIRST: separate genuinely-undecodable SENSOR records from the strap's own
-            // type-50 console/diagnostic frames, which decode to 0 rows by design and are NOT a loss
-            // (the "rejected frames" red herring users kept reporting — #77/#120). Drives both the
-            // log wording below and the archive guard further down.
-            let rejected = d.rejected
-            chunkDecoded = !decoded.isEmpty
-            chunkConsole = decoded.isEmpty && rejected.isEmpty
-            // False when any record was rejected, failed integrity or was dropped for its timestamp.
-            chunkFullyStored = rejected.isEmpty && decoded.droppedImplausible == 0
-                && zip(frames, parsed).allSatisfy { frame, p in
-                    Backfiller.isConsoleFrame(frame, family: fam) || (p.ok && p.crcOK != false)
+                // Diagnostic (#77): the AGGREGATE silent-loss case — frames arrived but produced no rows at
+                // all (CRC fail / unmapped layout / out-of-range timestamp), so this chunk persists nothing
+                // yet is still acked and the strap trims past it. The per-version log above only catches
+                // unmapped layouts; this catches CRC drops too.
+                // A chunk that produced no rows AND held no genuine rejects was pure console output — say
+                // so calmly so it doesn't read as data loss (the "rejected frames" red herring, #77/#120).
+                if decoded.isEmpty && rejected.isEmpty {
+                    log?("Backfill: \(frames.count) frame(s) this chunk carried no sensor records (strap console/diagnostic output) — normal, nothing to persist (trim=\(trim)).")
                 }
-            // Tally this chunk's outcome so a completed-but-empty session is distinguishable from a
-            // caught-up one (#77 family): did it decode sensor rows, and was it console-only?
-            onChunk?(!decoded.isEmpty, decoded.isEmpty && rejected.isEmpty)
-            // A chunk that produced no rows AND held no genuine rejects was pure console output — say
-            // so calmly so it doesn't read as data loss (the "rejected frames" red herring, #77/#120).
-            if decoded.isEmpty && rejected.isEmpty {
-                log?("Backfill: \(frames.count) frame(s) this chunk carried no sensor records (strap console/diagnostic output) — normal, nothing to persist (trim=\(trim)).")
-            }
-            // Log + hex-sample the GENUINE rejects whenever there are any — INCLUDING a partially-decoded
-            // chunk (some good rows alongside CRC-failed / unmapped records), which used to archive those
-            // raw bytes with no log line at all (only the all-empty case was observable). (ryanbr, PR #123)
-            if !rejected.isEmpty {
-                log?("Backfill: \(rejected.count) undecodable sensor record(s) of \(frames.count) frame(s) (trim=\(trim)) — archiving raw bytes before ack (CRC/unmapped layout).")
-                // #91 / #30: dump a hex sample of the genuine rejects so an unmapped firmware's record
-                // layout can be mapped from a user's strap log. Dump the FULL frame (not a 64-byte
-                // prefix — v25/v26 records run ~84 B and the truncated tail is exactly where the
-                // unmapped motion/HR fields sit), and sample a few more so one log carries enough
-                // records to triangulate offsets. These only ever fire for unmapped firmware.
-                rejectFramesSeen += rejected.count
-                // #1992: spend from a SESSION budget, not a fresh 8 per chunk. See `hexDumpAllowance`.
-                let sample = Array(rejected.prefix(Backfiller.hexDumpAllowance(rejected.count, rejectHexBudget)))
-                var emptySkipped = 0
-                for (i, f) in sample.enumerated() {
-                    // #1007: an all-zero frame has no record layout to map, so its hex dump is pure log
-                    // bloat (a strap emitting these produced ~4 MB of all-00). Keep the WARNING count above.
-                    if isEmptyRecordFrame(f) { emptySkipped += 1; continue }
-                    let hex = f.map { String(format: "%02x", $0) }.joined()
-                    log?("Backfill: rejected frame[\(i)] \(f.count)B: \(hex)")
-                    rejectHexBudget -= 1
+                // Log + hex-sample the GENUINE rejects whenever there are any — INCLUDING a partially-decoded
+                // chunk (some good rows alongside CRC-failed / unmapped records), which used to archive those
+                // raw bytes with no log line at all (only the all-empty case was observable). (ryanbr, PR #123)
+                if !rejected.isEmpty {
+                    log?("Backfill: \(rejected.count) undecodable sensor record(s) of \(frames.count) frame(s) (trim=\(trim)) — archiving raw bytes before ack (CRC/unmapped layout).")
+                    // #91 / #30: dump a hex sample of the genuine rejects so an unmapped firmware's record
+                    // layout can be mapped from a user's strap log. Dump the FULL frame (not a 64-byte
+                    // prefix — v25/v26 records run ~84 B and the truncated tail is exactly where the
+                    // unmapped motion/HR fields sit), and sample a few more so one log carries enough
+                    // records to triangulate offsets. These only ever fire for unmapped firmware.
+                    // #1992: spend from a SESSION budget, not a fresh 8 per chunk. See `hexDumpAllowance`.
+                    let sample = Array(rejected.prefix(Backfiller.hexDumpAllowance(rejected.count, rejectHexBudget)))
+                    var emptySkipped = 0
+                    for (i, f) in sample.enumerated() {
+                        // #1007: an all-zero frame has no record layout to map, so its hex dump is pure log
+                        // bloat (a strap emitting these produced ~4 MB of all-00). Keep the WARNING count above.
+                        if isEmptyRecordFrame(f) { emptySkipped += 1; continue }
+                        let hex = f.map { String(format: "%02x", $0) }.joined()
+                        log?("Backfill: rejected frame[\(i)] \(f.count)B: \(hex)")
+                        rejectHexBudget -= 1
+                    }
+                    if emptySkipped > 0 {
+                        log?("Backfill: #1007 \(emptySkipped)/\(sample.count) sampled frame(s) all-zero (empty payload) - hex dump skipped")
+                    }
+                    // Say ONCE that the sample is capped, so a reader knows the dump is a sample rather than
+                    // everything the strap sent, and where the rest lives.
+                    if rejectHexBudget <= 0, !rejectHexSuppressedNoted {
+                        rejectHexSuppressedNoted = true
+                        log?("Backfill: hex dumps capped at \(Backfiller.rejectHexDumpBudget) frame(s) while this connection lasts "
+                             + "(\(rejectFramesSeen) reject frame(s) seen so far); the complete records are in the "
+                             + "reject archive. Sample is enough to map a layout (#1992)")
+                    }
                 }
-                if emptySkipped > 0 {
-                    log?("Backfill: #1007 \(emptySkipped)/\(sample.count) sampled frame(s) all-zero (empty payload) - hex dump skipped")
-                }
-                // Say ONCE that the sample is capped, so a reader knows the dump is a sample rather than
-                // everything the strap sent, and where the rest lives.
-                if rejectHexBudget <= 0, !rejectHexSuppressedNoted {
-                    rejectHexSuppressedNoted = true
-                    log?("Backfill: hex dumps capped at \(Backfiller.rejectHexDumpBudget) frame(s) while this connection lasts "
-                         + "(\(rejectFramesSeen) reject frame(s) seen so far); the complete records are in the "
-                         + "reject archive. Sample is enough to map a layout (#1992)")
-                }
+                if let progressLine { emitConnection(progressLine) }
             }
             // The decoded rows were committed FIRST (durable). Doing that before the reject archive means a
             // rare insert failure — which returns and re-sends the whole chunk next session — can't
             // leave duplicate lines in the append-only reject archive.
             let counts: (hr: Int, rr: Int, events: Int, battery: Int, spo2: Int, skinTemp: Int, resp: Int, gravity: Int)
-            // #1008/#1118: census the batch BEFORE it is stored — the only place the decoder's own
-            // emission can be measured, since every existing R-R number is taken after the ON CONFLICT key
-            // has already absorbed part of it.
-            let rrCensus = RrEmissionStats.compute(decoded.rr.map { (ts: $0.ts, rrMs: $0.rrMs) })
             do {
                 counts = try d.persisted.get()
                 cursorWritten = d.cursorIncluded
                 onBankedOffload(counts)
             } catch {
+                flushDiagnostics()
                 // Diag (#601): the decoded rows couldn't be written — this is the "history stalls but live HR
                 // works" class. We return WITHOUT acking so the strap keeps this chunk and re-sends it next
                 // session (no data loss), but a silent return left a strap log with no trace of the stall.
@@ -999,15 +1024,16 @@ final class Backfiller {
             }
             // Success-side observability (#150): tally what actually persisted so the session can emit
             // "persisted N rows (M with motion) across K night(s)" — the win-rate signal a log never had.
-            let tally = Backfiller.chunkTally(counts: counts, timestamps: decoded.gravity.map(\.ts) + decoded.hr.map(\.ts))
+            let tally = d.tally ?? (rows: 0, motion: 0, nights: [])   // present whenever the insert succeeded
+            let rrCensus = d.rrCensus
             sessionRowsPersisted += tally.rows
             // #1008/#1118 census accumulation (pre-storage `offered` vs post-key `inserted`).
             sessionRrOffered += rrCensus.intervals
             sessionRrInserted += counts.rr
             sessionRrSumMs += rrCensus.sumRrMs
             if rrCensus.intervals > 0 {
-                let lo = decoded.rr.map(\.ts).min() ?? 0
-                let hi = decoded.rr.map(\.ts).max() ?? 0
+                let lo = d.rrSpan?.lo ?? 0
+                let hi = d.rrSpan?.hi ?? 0
                 sessionRrMinTs = min(sessionRrMinTs ?? lo, lo)
                 sessionRrMaxTs = max(sessionRrMaxTs ?? hi, hi)
                 for i in 0..<4 { sessionRrHist[i] += rrCensus.perSecond[i] }
@@ -1020,8 +1046,8 @@ final class Backfiller {
 
             // Connection test mode: per-chunk offload PROGRESS (running session totals), so a report shows
             // the offload advancing rather than only its final outcome. Gated zero-cost.
-            emitConnection("offload progress trim=\(trim) chunkRows=\(tally.rows) "
-                + "sessionRows=\(sessionRowsPersisted) sessionMotion=\(sessionMotionRows) nights=\(sessionNights)")
+            progressLine = "offload progress trim=\(trim) chunkRows=\(tally.rows) "
+                + "sessionRows=\(sessionRowsPersisted) sessionMotion=\(sessionMotionRows) nights=\(sessionNights)"
 
             // #77 / #91: any genuinely-undecodable type-47 record in this chunk must be ARCHIVED
             // before we ack — the ack frees the strap's copy, so the archive is the only remaining
@@ -1030,6 +1056,7 @@ final class Backfiller {
             // either way. (A full archive is reported as success by the sink; we still ack.)
             if !rejected.isEmpty, let rejectedSink {
                 guard await rejectedSink(rejected, trim, family) else {
+                    flushDiagnostics()
                     log?("Backfill: rejected-frame archive failed (trim=\(trim)) — holding ack so the strap re-sends.")
                     persistStalled = true   // #57
                     return
@@ -1049,6 +1076,7 @@ final class Backfiller {
                     frameCount: frames.count,
                     byteSize: frames.reduce(0) { $0 + $1.count })
                 do { try await store.enqueueRawBatch(meta, frames: frames) } catch {
+                    flushDiagnostics()
                     // Diag (#601): raw-capture is ON and the raw batch couldn't be enqueued. Hold the ack
                     // (return) so the strap re-sends — the research toggle's contract is that raw is durable
                     // before the trim advances. Surface it so a stalled offload with raw-capture on is visible.
@@ -1084,6 +1112,7 @@ final class Backfiller {
         // stored. Stall the whole offload until a fresh session with a working store re-offers everything
         // past the last GOOD ack. Twin of the Android guard.
         if persistStalled {
+            flushDiagnostics()
             log?("Backfill: persist stalled earlier this session — NOT acking trim=\(trim) so the strap can't trim past un-stored history. Reconnect once the store is healthy (#57).")
             return
         }
@@ -1091,6 +1120,7 @@ final class Backfiller {
         do {
             if !cursorWritten { try await store.setCursor("strap_trim", Int(trim)) }
         } catch {
+            flushDiagnostics()
             // Diag (#601): decoded (and raw, if on) are durable but the strap_trim cursor write failed. We
             // return WITHOUT acking — acking now would let the strap trim past records the cursor hasn't
             // recorded, so on reconnect the offload could replay or skip. Holding the ack keeps it safe; the

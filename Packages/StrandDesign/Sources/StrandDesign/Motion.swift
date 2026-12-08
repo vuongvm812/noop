@@ -106,7 +106,9 @@ public enum StrandMotion {
     static let syncIndicatorLabelOut = Animation.easeInOut(duration: 0.26)
 
     static let syncIndicatorFrameInterval = 1.0 / 60.0
-    static let syncIndicatorSpinPeriod = 1.25
+    /// One turn of a sync spinner. Public because the Today header's Sync button turns at the same rate as
+    /// the sync ring beside it.
+    public static let syncIndicatorSpinPeriod = 1.25
 
     /// Fixed sweep of the spinner arc, in turns.
     ///

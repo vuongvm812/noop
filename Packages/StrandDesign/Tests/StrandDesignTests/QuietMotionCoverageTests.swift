@@ -41,7 +41,7 @@ final class QuietMotionCoverageTests: XCTestCase {
     /// first version of `ChargeSyncIndicator` shipped two ungated 60 Hz clocks with this suite green. A
     /// census whose blind spot is "the author let the formatter wrap the call" is worse than none,
     /// because the green tick is read as coverage.
-    private static let loopMarkers = ["repeatForever(", "TimelineView(.animation"]
+    private static let loopMarkers = ["repeatForever(", "TimelineView(.animation", "RenderServerSpin("]
 
     /// Files allowed to contain a marker without naming the gate, each with the reason.
     private static let exemptions: [String: String] = [
@@ -49,6 +49,9 @@ final class QuietMotionCoverageTests: XCTestCase {
         // shipping call site of it is censused separately by `testBreatheCallSitesConsultTheGate`.
         "Packages/StrandDesign/Sources/StrandDesign/Motion.swift":
             "declares the breathe primitive; call sites are censused separately",
+        // The primitive itself. Every call site builds it only while motion is wanted, and is censused.
+        "Packages/StrandDesign/Sources/StrandDesign/RenderServerSpin.swift":
+            "declares the render-server spin; call sites are censused by their marker",
     ]
 
     private func repoRoot() throws -> URL {

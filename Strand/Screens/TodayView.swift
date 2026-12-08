@@ -5730,7 +5730,7 @@ enum SyncChipState: Equatable {
         if live.backfilling {
             // The zero rule above. Negative cannot come off the wire (the decoder returns a ring delta),
             // but the bound reads the same either way. Android spells this `?.takeIf { it > 0 }`.
-            return .syncing(chunks: live.syncChunksThisSession,
+            return .syncing(chunks: live.syncProgress.shown.chunks,
                             pagesBehind: live.pagesBehindAtConnect.flatMap { $0 > 0 ? $0 : nil })
         }
         if let ts = live.lastSyncedAt { return .synced(agoText: shortAgo(ts)) }
@@ -5797,30 +5797,33 @@ private struct RecordingStatusLight: View {
         // untouched — a UI-only accent pulse, gated to today (a past day never syncs). The dot keeps its
         // recording hue underneath; an expanding accent ring says "handing over history now".
         let syncing = live.backfilling && selectedDayOffset == 0
-        Button(action: onTap) {
-            Circle().fill(StrandPalette.surfaceInset)
-                .frame(width: 36, height: 36)
-                .overlay {
-                    if syncing {
-                        // Expanding, fading accent ring behind a steady accent dot — a "pulling data" beat.
-                        Circle()
-                            .stroke(StrandPalette.accent, lineWidth: 2)
-                            .frame(width: 10, height: 10)
-                            .scaleEffect(pulsing ? 2.6 : 1.0)
-                            .opacity(pulsing ? 0.0 : 0.9)
-                        Circle().fill(StrandPalette.accent).frame(width: 10, height: 10)
-                    } else {
-                        Circle()
-                            .fill(state.map(hue) ?? StrandPalette.textTertiary.opacity(0.4))
-                            .frame(width: 10, height: 10)
+        // The label names the chunk count, which publishes on `syncProgress` rather than `LiveState`.
+        Observing(live.syncProgress) { _ in
+            Button(action: onTap) {
+                Circle().fill(StrandPalette.surfaceInset)
+                    .frame(width: 36, height: 36)
+                    .overlay {
+                        if syncing {
+                            // Expanding, fading accent ring behind a steady accent dot — a "pulling data" beat.
+                            Circle()
+                                .stroke(StrandPalette.accent, lineWidth: 2)
+                                .frame(width: 10, height: 10)
+                                .scaleEffect(pulsing ? 2.6 : 1.0)
+                                .opacity(pulsing ? 0.0 : 0.9)
+                            Circle().fill(StrandPalette.accent).frame(width: 10, height: 10)
+                        } else {
+                            Circle()
+                                .fill(state.map(hue) ?? StrandPalette.textTertiary.opacity(0.4))
+                                .frame(width: 10, height: 10)
+                        }
                     }
-                }
-                .contentShape(Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .disabled(state == nil && !syncing)
+            .accessibilityLabel(syncing ? syncingAccessibilityLabel
+                : (state?.accessibilityText ?? String(localized: "Recording status, not shown for a past day")))
         }
-        .buttonStyle(.plain)
-        .disabled(state == nil && !syncing)
-        .accessibilityLabel(syncing ? syncingAccessibilityLabel
-            : (state?.accessibilityText ?? String(localized: "Recording status, not shown for a past day")))
         // Run the repeating pulse only while syncing AND nothing is asking for quiet motion; the
         // `.task(id:)` auto-cancels when the flag flips, so there is no timer left running once the
         // offload ends (or Today goes away). Without the pulse the steady accent dot still says
@@ -5833,7 +5836,7 @@ private struct RecordingStatusLight: View {
 
     /// VoiceOver read-out while offloading: names the running chunk count so it matches the Live badge.
     private var syncingAccessibilityLabel: String {
-        let n = live.syncChunksThisSession
+        let n = live.syncProgress.shown.chunks
         return n > 0
             ? String(localized: "Syncing strap history, chunk \(n)")
             : String(localized: "Syncing strap history")
@@ -5845,7 +5848,7 @@ private struct RecordingStatusLight: View {
 private struct SyncingHistoryNoteIfBackfilling: View {
     @EnvironmentObject private var live: LiveState
     var body: some View {
-        if live.backfilling { SyncingHistoryNote(chunks: live.syncChunksThisSession) }
+        if live.backfilling { Observing(live.syncProgress) { SyncingHistoryNote(chunks: $0.shown.chunks) } }
     }
 }
 
