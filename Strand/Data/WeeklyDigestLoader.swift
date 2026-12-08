@@ -23,14 +23,23 @@ enum WeeklyDigestLoader {
         return FusionSource.isGarminWatchId(owner) ? owner : nil
     }
 
-    /// The watch series for the week containing `anchorDay`; empty for a strap-only user.
+    /// The watch series for the week containing `anchorDay`. A strap-only user has only the Body Battery
+    /// recharge, from NOOP's own computation, which also fills the days a watch has none.
     @MainActor
     static func load(repo: Repository, anchorDay: String,
                      calendar: Calendar = .current) async -> WeeklyDigestWatchSeries {
         guard let store = await repo.storeHandle() else { return WeeklyDigestWatchSeries() }
-        guard let watchId = watchId(store: store, activeDeviceId: repo.deviceId, anchorDay: anchorDay)
-        else { return await cloudSeries(store: store, anchorDay: anchorDay) }
-        return await watchSeries(store: store, watchId: watchId, anchorDay: anchorDay, calendar: calendar)
+        var series: WeeklyDigestWatchSeries
+        if let watchId = watchId(store: store, activeDeviceId: repo.deviceId, anchorDay: anchorDay) {
+            series = await watchSeries(store: store, watchId: watchId, anchorDay: anchorDay, calendar: calendar)
+        } else {
+            series = await cloudSeries(store: store, anchorDay: anchorDay)
+        }
+        guard let monday = WeeklyDigestEngine.mondayOfWeek(containing: anchorDay) else { return series }
+        series.computedBodyBatteryRecharge = await BodyBatteryLoader.computedRecharge(
+            store: store, from: WeeklyDigestEngine.addDays(monday, -historyDays),
+            to: WeeklyDigestEngine.addDays(monday, 6))
+        return series
     }
 
     /// Without a watch, Garmin Connect cloud still supplies VO₂max (and nothing else).

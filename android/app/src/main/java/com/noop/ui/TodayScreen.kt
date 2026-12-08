@@ -1751,7 +1751,8 @@ fun TodayScreen(
                         // the AI, and leaving it on Today would offer a feature the wearer has just
                         // switched off. Same shape as the hydration gate, so a card the wearer had
                         // added keeps its place in the saved order and returns when Coach comes back.
-                        (it != DashboardCard.COACH || BottomBarStyleStore.coachEnabled)
+                        (it != DashboardCard.COACH || BottomBarStyleStore.coachEnabled) &&
+                        it.drawnOnAndroid
             }
             val sectionVisible = when (section) {
                 TodaySection.LIVE_SESSION ->
@@ -4495,7 +4496,7 @@ internal fun dashboardCardMetricKey(card: DashboardCard): String? = when (card) 
     // These carry their own full screen, not a per-metric trend.
     DashboardCard.STRESS, DashboardCard.SLEEP, DashboardCard.HYDRATION, DashboardCard.COUPLED,
     // #1862: a launcher row, not a metric — no explorer key.
-    DashboardCard.COACH -> null
+    DashboardCard.COACH, DashboardCard.BODY_BATTERY -> null
 }
 
 /** The destination callback a dashboard card opens when tapped. Mirrors the iOS dashboardCardRow switch:
@@ -4520,6 +4521,7 @@ private fun dashboardCardDestination(
     // The Coupled view card (#43) taps through to the full WHOOP-style day screen.
     DashboardCard.COUPLED -> onOpenCoupled
     DashboardCard.COACH -> onOpenCoach
+    DashboardCard.BODY_BATTERY -> ({})
     // Every overnight vital + Fitness age / Vitality / Steps / Calories opens its own metric-detail trend.
     else -> {
         val key = dashboardCardMetricKey(card)
@@ -4550,7 +4552,7 @@ private fun dashboardCardTint(card: DashboardCard): Color = when (card) {
     DashboardCard.CALORIES -> Palette.metricAmber
     DashboardCard.HYDRATION -> Palette.metricCyan
     DashboardCard.COUPLED -> Palette.chargeColor
-    DashboardCard.COACH -> Palette.accent
+    DashboardCard.COACH, DashboardCard.BODY_BATTERY -> Palette.accent
 }
 
 /**
@@ -4600,7 +4602,7 @@ private fun dashboardCardFraction(
         DashboardCard.SLEEP -> over(vd?.totalSleepMin, 480.0)
         DashboardCard.STEPS_AVERAGE_30 -> over(stepsAverage30, 10000.0)
         DashboardCard.COUPLED -> 0.6
-        DashboardCard.COACH -> 0.5
+        DashboardCard.COACH, DashboardCard.BODY_BATTERY -> 0.5
         // Not wired to a real read yet — an EMPTY ring (not half-full) so it doesn't imply a reading.
         DashboardCard.BLOOD_OXYGEN, DashboardCard.SKIN_TEMP, DashboardCard.CALORIES,
         DashboardCard.HYDRATION -> null
@@ -4729,6 +4731,7 @@ private fun dashboardCardValue(
             // A tap-through row with no metric value of its own, the row shows just the chevron. An empty
             // string (not NO_DATA) renders no number and leaves it un-dimmed. Mirrors iOS dashboardValue.
             ""
+        DashboardCard.BODY_BATTERY -> NO_DATA
         DashboardCard.COACH ->
             // #1862: likewise a launcher row. Empty rather than NO_DATA for the same reason — there is no
             // missing measurement here, there is no measurement at all.
@@ -6458,6 +6461,7 @@ private fun MetricGrid(
         KeyMetric.STRESS -> onOpenStress
         // Same vital_detail key the "Your Cards" VO₂max card opens (dashboardCardMetricKey).
         KeyMetric.VO2MAX -> ({ onOpenMetric("vo2max_est") })
+        KeyMetric.BODY_BATTERY -> null
     }
     // S5: slice from the FRONT of the saved order so a pinned/selected tile is never dropped or reordered
     // (#251); only the tail folds behind the expander. Mirrors the iOS visibleKeyMetrics prefix(cap).
@@ -6564,6 +6568,7 @@ private fun keyMetricIcon(metric: KeyMetric): ImageVector = when (metric) {
     // Same glyphs as the Stress summary card and the "Your Cards" VO₂max card.
     KeyMetric.STRESS -> Icons.Filled.Speed
     KeyMetric.VO2MAX -> Icons.Filled.Air
+    KeyMetric.BODY_BATTERY -> Icons.Filled.Bolt
 }
 
 /**

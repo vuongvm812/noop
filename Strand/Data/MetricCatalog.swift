@@ -232,6 +232,12 @@ enum MetricCatalog {
         d("body_battery_drained", String(localized: "Body Battery drained"), "Charge", "", "garmin-import", "battery.25", 0, nil),
         d("sweat_loss_ml", String(localized: "Sweat loss"), "Effort", "ml", "garmin-import", "drop.fill", 0, nil),
 
+        // ── Body Battery computed on-device (`BodyBatteryEngine`), stored under the "-noop" source.
+        d("body_battery_end", String(localized: "Body Battery"), "Charge", "", "my-whoop", "battery.75", 0, true),
+        d("body_battery_charged", String(localized: "Body Battery charged"), "Charge", "", "my-whoop", "battery.100", 0, true),
+        d("body_battery_drained", String(localized: "Body Battery drained"), "Charge", "", "my-whoop", "battery.25", 0, nil),
+        d("body_battery_recharge", String(localized: "Body Battery recharge"), "Charge", "", "my-whoop", "battery.100.bolt", 0, true),
+
         // ── Mi Band (imported from Mi Fitness). Same metricSeries mechanism as Apple Health /
         //    Nutrition, so these light up Explore, Compare and the correlation scan. Distinct
         //    `source` keeps them comparable against the WHOOP/Apple versions rather than colliding.

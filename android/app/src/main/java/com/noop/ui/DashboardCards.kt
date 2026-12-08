@@ -74,7 +74,14 @@ enum class DashboardCard(
     // provider never gains a fixed dashboard row for one. Opening the sheet makes NO provider request.
     // Reuses the existing nav + Coach-screen strings, so the card adds nothing to translate.
     // Mirrors iOS DashboardCard.coach (raw "coach", byte-identical across OS).
-    COACH("coach", R.string.nav_coach, R.string.l10n_coach_screen_ask_anything_about_your_recent_recovery_e6c287ca, "", Icons.AutoMirrored.Filled.Chat);
+    COACH("coach", R.string.nav_coach, R.string.l10n_coach_screen_ask_anything_about_your_recent_recovery_e6c287ca, "", Icons.AutoMirrored.Filled.Chat),
+
+    // Body Battery, drawn by the iOS/macOS Today only. The id mirrors the Swift raw value; Android neither
+    // shows nor offers it (see [drawnOnAndroid]).
+    BODY_BATTERY("bodyBattery", R.string.today_card_body_battery, R.string.today_card_body_battery, "", Icons.Filled.Bolt);
+
+    /** False for an id Android only carries. */
+    val drawnOnAndroid: Boolean get() = this != BODY_BATTERY
 
     companion object {
         fun fromRaw(raw: String?): DashboardCard? = entries.firstOrNull { it.raw == raw }
@@ -92,7 +99,7 @@ enum class DashboardCard(
         /** Canonical order used to list the disabled remainder in the editor (matches iOS allCases order). */
         val canonicalOrder: List<DashboardCard> = entries.toList()
 
-        fun hiddenOptions(shown: List<DashboardCard>): List<DashboardCard> = canonicalOrder.filter { it !in shown }
+        fun hiddenOptions(shown: List<DashboardCard>): List<DashboardCard> = canonicalOrder.filter { it !in shown && it.drawnOnAndroid }
     }
 }
 

@@ -39,6 +39,8 @@ data class WeeklyDigestWatchSeries(
     val intensityMinutes: Map<String, Double> = emptyMap(),
     val vo2max: Map<String, Double> = emptyMap(),
     val bodyBatteryRecharge: Map<String, Double> = emptyMap(),
+    /** NOOP's own recharge, used on the days the watch has none. Android computes none yet. */
+    val computedBodyBatteryRecharge: Map<String, Double> = emptyMap(),
 ) {
     companion object {
         val EMPTY = WeeklyDigestWatchSeries()
@@ -84,7 +86,8 @@ object WeeklyDigestInputs {
             WeeklyMetric.TRAINING_LOAD to watch.trainingLoad,
             WeeklyMetric.INTENSITY_MINUTES to watch.intensityMinutes,
             WeeklyMetric.VO2MAX to watch.vo2max,
-            WeeklyMetric.BODY_BATTERY_RECHARGE to watch.bodyBatteryRecharge,
+            WeeklyMetric.BODY_BATTERY_RECHARGE to
+                filledRecharge(watch.bodyBatteryRecharge, watch.computedBodyBatteryRecharge),
         )
         for ((m, map) in watchMaps) for ((day, v) in map) put(m, day, v)
         return out
@@ -125,4 +128,11 @@ object WeeklyDigestInputs {
             .maxOfOrNull { it.second } ?: return null
         return peak - low
     }
+
+    /**
+     * The watch's recharge per day, filled with NOOP's computed one on the days the watch has none.
+     * Swift twin: `WeeklyDigestInputs.filledRecharge`.
+     */
+    fun filledRecharge(watch: Map<String, Double>, computed: Map<String, Double>): Map<String, Double> =
+        computed + watch
 }

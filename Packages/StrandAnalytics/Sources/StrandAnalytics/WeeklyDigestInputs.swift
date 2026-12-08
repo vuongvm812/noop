@@ -58,11 +58,14 @@ public struct WeeklyDigestWatchSeries: Equatable, Sendable {
     public var intensityMinutes: [String: Double]
     public var vo2max: [String: Double]
     public var bodyBatteryRecharge: [String: Double]
+    /// NOOP's own recharge (`BodyBatteryEngine`), used on the days the watch has none.
+    public var computedBodyBatteryRecharge: [String: Double]
 
     public init(stress: [String: Double] = [:], sleepScore: [String: Double] = [:],
                 activeKcal: [String: Double] = [:], trainingLoad: [String: Double] = [:],
                 intensityMinutes: [String: Double] = [:], vo2max: [String: Double] = [:],
-                bodyBatteryRecharge: [String: Double] = [:]) {
+                bodyBatteryRecharge: [String: Double] = [:],
+                computedBodyBatteryRecharge: [String: Double] = [:]) {
         self.stress = stress
         self.sleepScore = sleepScore
         self.activeKcal = activeKcal
@@ -70,6 +73,7 @@ public struct WeeklyDigestWatchSeries: Equatable, Sendable {
         self.intensityMinutes = intensityMinutes
         self.vo2max = vo2max
         self.bodyBatteryRecharge = bodyBatteryRecharge
+        self.computedBodyBatteryRecharge = computedBodyBatteryRecharge
     }
 }
 
@@ -108,7 +112,9 @@ public enum WeeklyDigestInputs {
         let watchMaps: [(WeeklyMetric, [String: Double])] = [
             (.stress, watch.stress), (.sleepScore, watch.sleepScore), (.activeKcal, watch.activeKcal),
             (.trainingLoad, watch.trainingLoad), (.intensityMinutes, watch.intensityMinutes),
-            (.vo2max, watch.vo2max), (.bodyBatteryRecharge, watch.bodyBatteryRecharge),
+            (.vo2max, watch.vo2max),
+            (.bodyBatteryRecharge, filledRecharge(watch: watch.bodyBatteryRecharge,
+                                                  computed: watch.computedBodyBatteryRecharge)),
         ]
         for (m, map) in watchMaps {
             for (day, v) in map { put(m, day, v) }
@@ -155,5 +161,12 @@ public enum WeeklyDigestInputs {
         let after = samples.filter { $0.ts >= sleepEnd && $0.ts <= sleepEnd + rechargeWindowSeconds }
         guard let low = before.map(\.value).min(), let peak = after.map(\.value).max() else { return nil }
         return peak - low
+    }
+
+    /// The watch's recharge per day, filled with NOOP's computed one on the days the watch has none.
+    /// Kotlin twin: `WeeklyDigestInputs.filledRecharge`.
+    public static func filledRecharge(watch: [String: Double],
+                                      computed: [String: Double]) -> [String: Double] {
+        computed.merging(watch) { _, fromWatch in fromWatch }
     }
 }

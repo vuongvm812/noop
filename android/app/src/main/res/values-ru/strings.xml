@@ -2958,6 +2958,7 @@
     <string name="weekly_digest_metric_respiration">Дыхание</string>
     <string name="weekly_digest_metric_skin_temp">Температура кожи</string>
     <string name="weekly_digest_metric_stress">Стресс</string>
+    <string name="today_card_body_battery">Заряд тела</string>
     <string name="weekly_digest_metric_body_battery_recharge">Восстановление Body Battery</string>
     <string name="weekly_digest_metric_training_load">Тренировочная нагрузка</string>
     <string name="weekly_digest_metric_vo2max">VO₂max</string>

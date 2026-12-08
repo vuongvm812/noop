@@ -59,6 +59,7 @@ extension KeyMetric {
         case .stress: return "gauge.with.dots.needle.50percent"
         // Same glyph as the "Your Cards" VO₂max card.
         case .vo2max: return "lungs"
+        case .bodyBattery: return "battery.75"
         }
     }
 
@@ -72,7 +73,7 @@ extension KeyMetric {
         case .respiratory, .weight: return StrandPalette.accent
         case .calories, .skinTemp: return StrandPalette.metricAmber
         case .stress: return StrandPalette.stressColor
-        case .vo2max: return StrandPalette.chargeColor
+        case .vo2max, .bodyBattery: return StrandPalette.chargeColor
         }
     }
 }
@@ -91,6 +92,7 @@ extension DashboardCard {
         case .coupled: return StrandPalette.chargeColor
         case .coach: return StrandPalette.accent
         case .ecg: return StrandPalette.restColor
+        case .bodyBattery: return StrandPalette.chargeColor
         }
     }
 }

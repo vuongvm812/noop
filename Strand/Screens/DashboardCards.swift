@@ -44,6 +44,7 @@ enum DashboardCard: String, CaseIterable, Identifiable {
     /// a fresh install never shows it: someone who does not use a provider should not gain a fixed dashboard
     /// row for one. Opening the sheet makes NO provider request — see `CoachLauncherSheet`.
     case coach
+    case bodyBattery
 
     /// Last night's experimental rhythm picture plus the MG-only ECG capture entry. Rendered by
     /// `EcgHomeCard`, not as a value row. Apple-only: Android has no ECG app layer, and its decoder drops
@@ -74,6 +75,7 @@ enum DashboardCard: String, CaseIterable, Identifiable {
         case .coupled:     return String(localized: "Coupled view")
         case .coach:       return String(localized: "Coach")
         case .ecg:         return String(localized: "Rhythm & ECG")
+        case .bodyBattery: return String(localized: "Body Battery")
         }
     }
 
@@ -100,6 +102,7 @@ enum DashboardCard: String, CaseIterable, Identifiable {
         // identically and no new copy needs translating into ten locales.
         case .coach:       return String(localized: "Ask about your charge, effort, rest and workouts, grounded in your own numbers.")
         case .ecg:         return String(localized: "Beat-to-beat picture and ECG capture")
+        case .bodyBattery: return String(localized: "Energy reserve")
         }
     }
 
@@ -122,6 +125,7 @@ enum DashboardCard: String, CaseIterable, Identifiable {
         case .coupled:     return "circle.hexagongrid.fill"
         case .coach:       return "bubble.left.and.text.bubble.right.fill"
         case .ecg:         return "waveform.path.ecg"
+        case .bodyBattery: return "battery.75"
         }
     }
 
@@ -144,6 +148,7 @@ enum DashboardCard: String, CaseIterable, Identifiable {
         case .coupled:     return ""    // a tap-through row, no value, so no unit
         case .coach:       return ""    // likewise: a launcher row, no metric of its own
         case .ecg:         return ""    // a composite card, no single number
+        case .bodyBattery: return ""
         }
     }
 
@@ -152,7 +157,7 @@ enum DashboardCard: String, CaseIterable, Identifiable {
     /// Rhythm & ECG card. Cards with no value yet simply render "—", so the default set is safe on a
     /// fresh install.
     static let defaultSelection: [DashboardCard] = [
-        .stress, .fitnessAge, .vitality, .hrv, .restingHr, .skinTemp, .ecg,
+        .bodyBattery, .stress, .fitnessAge, .vitality, .hrv, .restingHr, .skinTemp, .ecg,
     ]
 
     /// Canonical order used to list the disabled remainder in the editor.

@@ -3063,6 +3063,7 @@
     <string name="weekly_digest_metric_respiration">Respiración</string>
     <string name="weekly_digest_metric_skin_temp">Temperatura de la piel</string>
     <string name="weekly_digest_metric_stress">Estrés</string>
+    <string name="today_card_body_battery">Batería corporal</string>
     <string name="weekly_digest_metric_body_battery_recharge">Recarga de Body Battery</string>
     <string name="weekly_digest_metric_training_load">Carga de entrenamiento</string>
     <string name="weekly_digest_metric_vo2max">VO₂max</string>

@@ -75,6 +75,8 @@ struct LiquidTodayView: View {
     /// #57: today's stress for the Key Metrics Stress tile, from the same `StressTodayLoader` the Stress
     /// screen's summary card reads.
     @State private var stressReading: StressToday.Reading?
+    /// The selected day's Body Battery, shared by the Key Metrics tile and the Your Cards row.
+    @State private var bodyBattery: BodyBatteryLoader.Reading?
     @State private var hrValues: [Double] = []     // hrBuckets since midnight → 5-min means
     /// Line identity for [hrValues], from the bucket timestamps this used to discard (#2082).
     ///
@@ -485,6 +487,7 @@ struct LiquidTodayView: View {
             DashboardCardPrefs.migrateLegacyStepsAverage()
             KeyMetricPrefs.runMigrations()   // #57: Stress card → tile, VO₂max joins
             SkinTempEcgLayoutMigration.run()
+            KeyMetricPrefs.runBodyBatteryMigration()
             await load()
         }
         // #57: the Weight tile re-reads on a diary write (weightLogSeq), the Stress tile on a refresh.
@@ -1055,6 +1058,17 @@ struct LiquidTodayView: View {
         case .vo2max:
             cardLink(.metric("vo2max_est"), title: card.title, sub: card.subtitle,
                      value: unitText(vo2max, card.unit), tint: StrandPalette.chargeColor, frac: 0.5)
+        case .bodyBattery:
+            // A Garmin reading has no stored series behind it, so its row is inert.
+            if bodyBattery?.isGarmin == true {
+                cardLinkBody(title: card.title, sub: card.subtitle,
+                             value: intText(bodyBattery?.level), tint: StrandPalette.chargeColor,
+                             frac: frac(bodyBattery?.level), showsChevron: false)
+            } else {
+                cardLink(.metric(BodyBatteryLoader.endKey), title: card.title, sub: card.subtitle,
+                         value: intText(bodyBattery?.level), tint: StrandPalette.chargeColor,
+                         frac: frac(bodyBattery?.level))
+            }
         case .vitality:
             cardLink(.metric("vitality"), title: card.title, sub: card.subtitle,
                      value: intText(vitality), tint: liquidPurple, frac: frac(vitality))
@@ -1182,7 +1196,7 @@ struct LiquidTodayView: View {
 
     @ViewBuilder
     private func cardLinkBody(title: String, sub: String, value: String,
-                              tint: Color, frac: Double?) -> some View {
+                              tint: Color, frac: Double?, showsChevron: Bool = true) -> some View {
         HStack(spacing: 12) {
                 // tapPassesThrough: the vessel's splash gesture would otherwise swallow the enclosing
                 // Button's tap, leaving a dead 30pt disc on the leading edge of a tappable card row.
@@ -1195,8 +1209,10 @@ struct LiquidTodayView: View {
                 }
                 Spacer(minLength: 8)
                 Text(value).font(StrandFont.number(17)).foregroundStyle(StrandPalette.textPrimary)
-                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(StrandPalette.textTertiary)
+                if showsChevron {
+                    Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(StrandPalette.textTertiary)
+                }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 11)
@@ -1527,6 +1543,14 @@ struct LiquidTodayView: View {
             // #57: the same latest VO₂max the "Your Cards" VO₂max card shows, opening the same detail.
             ktile(String(localized: "VO₂ Max"), icon: keyMetricIcon(metric), intText(vo2max), "", StrandPalette.chargeColor, nil,
                   route: .metric("vo2max_est"))
+        case .bodyBattery:
+            // The selected day's latest level from `BodyBatteryLoader`, with that day's intraday line.
+            ktile(String(localized: "Body Battery"), icon: keyMetricIcon(metric), intText(bodyBattery?.level), "",
+                  StrandPalette.chargeColor, frac(bodyBattery?.level),
+                  caption: bodyBattery?.isGarmin == true ? "Garmin" : nil,
+                  spark: bodyBattery?.points.map { (value: $0.level, label: StressSummaryCard.timeLabel($0.ts)) } ?? [],
+                  sparkFormat: { String(Int($0.rounded())) },
+                  route: bodyBattery?.isGarmin == true ? nil : .metric(BodyBatteryLoader.endKey))
         case .calories:
             // #51: the day's TOTAL energy (`DayCalories`), the same figure its sparkline and the
             // Calories detail it opens chart.
@@ -1564,6 +1588,7 @@ struct LiquidTodayView: View {
         case .skinTemp: return "thermometer.medium"
         case .stress: return "gauge.with.dots.needle.50percent"
         case .vo2max: return "lungs.fill"
+        case .bodyBattery: return "battery.75"
         }
     }
 
@@ -2233,11 +2258,29 @@ struct LiquidTodayView: View {
     /// `StressDayCurve.today` lands on the memo the curve just filled rather than scoring the day twice.
     private func refreshLiveStress() async {
         guard selectedDayOffset == 0 else { return }
+        await loadBodyBattery()
         await loadHostedStress()
         if Set(enabledKeyMetrics).contains(.stress)
             || DashboardCardPrefs.decodeEnabled(dashboardCardsRaw).contains(.stress) {
             stressReading = await StressTodayLoader.load(repo: repo)
         }
+    }
+
+    /// Only when the tile or the card is shown.
+    private func loadBodyBattery() async {
+        guard enabledKeyMetrics.contains(.bodyBattery)
+                || DashboardCardPrefs.decodeEnabled(dashboardCardsRaw).contains(.bodyBattery),
+              let start = WeeklyDigestLoader.dayStart(selectedDayKey, .current)
+        else {
+            bodyBattery = nil
+            return
+        }
+        let requestedDay = selectedDayKey
+        let reading = await BodyBatteryLoader.reading(
+            repo: repo, profile: profile, dayStart: Date(timeIntervalSince1970: TimeInterval(start)))
+        // A slower load for a day since swiped away must not land over the selected one.
+        guard !Task.isCancelled, selectedDayKey == requestedDay else { return }
+        bodyBattery = reading
     }
 
     /// #57: load the Stress tile's reading (today only, and only when the tile is shown) and the weight
@@ -2256,6 +2299,7 @@ struct LiquidTodayView: View {
             weightHealth = await repo.series(key: "weight", source: "apple-health", fullHistory: true)
                 .map { WeightLog.Entry(day: $0.day, kg: $0.value) }
         }
+        await loadBodyBattery()
     }
 
     /// The Weight tile's display string + an honest caption ("from profile" only on the fallback).

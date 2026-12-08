@@ -44,7 +44,11 @@ enum class KeyMetric(val raw: String, @StringRes val titleRes: Int) {
 
     /** The latest VO₂max (#57), the same value the "Your Cards" VO₂max card shows. Taps through to its
      *  trend detail. Reuses that card's title resource. */
-    VO2MAX("vo2max", R.string.today_card_vo2max);
+    VO2MAX("vo2max", R.string.today_card_vo2max),
+
+    /** Body Battery, drawn by the iOS/macOS Today only. The token mirrors the Swift raw value; it is in no
+     *  default and Android has no tile for it. */
+    BODY_BATTERY("bodyBattery", R.string.today_card_body_battery);
 
     companion object {
         fun fromRaw(raw: String?): KeyMetric? = entries.firstOrNull { it.raw == raw }

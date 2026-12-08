@@ -2,7 +2,8 @@ import XCTest
 @testable import Strand
 
 /// Home Skin Temp + Rhythm & ECG: the one-time layout migration and the card's visibility rules.
-/// The raw-value literals match the Kotlin `SkinTempLayoutMigrationTest`.
+/// The raw-value literals match the Kotlin `SkinTempLayoutMigrationTest`, apart from `bodyBattery`,
+/// which only the Apple defaults list.
 final class HomeSkinTempEcgTests: XCTestCase {
 
     private func freshDefaults() -> UserDefaults {
@@ -22,9 +23,9 @@ final class HomeSkinTempEcgTests: XCTestCase {
 
     func testDefaultsMatchTheKotlinRawValues() {
         XCTAssertEqual(KeyMetricPrefs.encode(KeyMetric.defaultOrder),
-                       "charge,effort,rest,hrv,restingHr,bloodOxygen,respiratory,steps,weight,calories,stress,vo2max,skinTemp")
+                       "charge,effort,rest,bodyBattery,hrv,restingHr,bloodOxygen,respiratory,steps,weight,calories,stress,vo2max,skinTemp")
         XCTAssertEqual(DashboardCard.defaultSelection.map(\.rawValue),
-                       ["stress", "fitnessAge", "vitality", "hrv", "restingHr", "skinTemp", "ecg"])
+                       ["bodyBattery", "stress", "fitnessAge", "vitality", "hrv", "restingHr", "skinTemp", "ecg"])
     }
 
     func testFreshInstallWritesNoLayoutAndShowsDefaults() {

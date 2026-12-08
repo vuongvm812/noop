@@ -114,6 +114,10 @@ class WearableHistoryParityTest {
         assertFalse(imported.any { it in WearableHistory.sourceIds })
         val stress = WhoopRepository.sourceCandidates("stress", "my-whoop", "garmin-abc").map { it.source }
         assertFalse(stress.contains("garmin-import"))
+        for (key in listOf("body_battery_charged", "body_battery_drained")) {
+            val sources = WhoopRepository.sourceCandidates(key, "my-whoop", "garmin-abc").map { it.source }
+            assertFalse(key, sources.contains("garmin-import"))
+        }
         val steps = WhoopRepository.sourceCandidates("steps", "my-whoop", "garmin-abc").map { it.source }
         assertEquals(listOf("garmin-import", "oura-import", "oura-api", "fitbit-import", "huawei-import"), steps.takeLast(5))
     }

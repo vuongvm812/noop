@@ -12,6 +12,18 @@ import java.util.Locale
  */
 class WeeklyDigestInputsTest {
 
+    @Test
+    fun computedBodyBatteryRechargeFillsOnlyTheDaysTheWatchLeaves() {
+        val out = WeeklyDigestInputs.series(
+            emptyList(),
+            WeeklyDigestWatchSeries(
+                bodyBatteryRecharge = mapOf("2026-06-01" to 40.0),
+                computedBodyBatteryRecharge = mapOf("2026-06-01" to 70.0, "2026-06-02" to 55.0),
+            ),
+        )
+        assertEquals(mapOf("2026-06-01" to 40.0, "2026-06-02" to 55.0), out[WeeklyMetric.BODY_BATTERY_RECHARGE])
+    }
+
     private fun fixtureDays() = listOf(
         WeeklyDigestDay(
             "2026-06-08", charge = 70.0, effort = 45.0, rest = 81.0, rhr = 52.0, hrv = 61.0, steps = 9000.0,

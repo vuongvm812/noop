@@ -3245,6 +3245,10 @@ final class IntelligenceEngine: ObservableObject {
             ? "No scored nights yet. Wear the strap with NOOP connected overnight and the engine will score your charge, effort and rest itself, no WHOOP cloud required."
             : nil
 
+        // Body Battery reads the stored scores and sleep sessions, so it runs once both are written.
+        await BodyBatteryLoader.persistDays(Self.dayRange(oldestDay, newestDay), repo: repo, store: store,
+                                            maxHR: Double(profile.hrMax))
+
         // Reload the dashboard caches so the freshly computed scores show up immediately. A heal-only
         // pass (#899 dedup deleted stale session rows but no daily changed) must refresh too, so the
         // Sleep tab stops showing the removed duplicates right away.

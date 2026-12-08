@@ -335,6 +335,8 @@ struct TodayView: View {
     /// the same `StressTodayLoader` the Stress screen's summary card reads. Nil until loaded or when
     /// nothing scored today.
     @State private var stressReading: StressToday.Reading?
+    /// The selected day's Body Battery, shared by the Key Metrics tile and the Your Cards row.
+    @State private var bodyBattery: BodyBatteryLoader.Reading?
     /// #57: the hand-logged weight diary and the Apple Health weigh-ins the Weight tile resolves between.
     @State private var weightLog: [WeightLog.Entry] = []
     @State private var weightHealth: [WeightLog.Entry] = []
@@ -1627,6 +1629,7 @@ struct TodayView: View {
             DashboardCardPrefs.migrateLegacyStepsAverage()
             KeyMetricPrefs.runMigrations()   // #57: Stress card → tile, VO₂max joins
             SkinTempEcgLayoutMigration.run()
+            KeyMetricPrefs.runBodyBatteryMigration()
             if derivedKey != todayInputKey {
                 derived = buildDerived()
                 derivedKey = todayInputKey
@@ -2680,6 +2683,15 @@ struct TodayView: View {
         case .stress:
             pinnedCardRow(icon: card.icon, tint: tint, title: card.title, subtitle: card.subtitle,
                           value: dashboardValue(card), route: .stress)
+        case .bodyBattery:
+            // A Garmin reading has no stored series behind it, so its row is inert.
+            if bodyBattery?.isGarmin == true {
+                pinnedCardRowBody(icon: card.icon, tint: tint, title: card.title, subtitle: card.subtitle,
+                                  value: dashboardValue(card), showsChevron: false)
+            } else {
+                pinnedCardRow(icon: card.icon, tint: tint, title: card.title, subtitle: card.subtitle,
+                              value: dashboardValue(card), route: .metric(BodyBatteryLoader.endKey))
+            }
         case .fitnessAge, .vo2max, .vitality, .steps, .calories:
             pinnedCardRow(icon: card.icon, tint: tint, title: card.title, subtitle: card.subtitle,
                           value: dashboardValue(card), route: .health)
@@ -2720,6 +2732,7 @@ struct TodayView: View {
         case .stress:      return StrandPalette.effortColor
         case .fitnessAge:  return StrandPalette.chargeColor
         case .vo2max:      return StrandPalette.chargeColor
+        case .bodyBattery: return StrandPalette.chargeColor
         case .vitality:    return StrandPalette.restColor
         case .hrv:         return StrandPalette.metricPurple
         case .restingHr:   return StrandPalette.metricRose
@@ -2836,6 +2849,8 @@ struct TodayView: View {
             return withUnit(fitnessAgeToday.map { "\(fitnessAgeBoundSymbol($0))\(Int($0.rounded()))" } ?? "—")
         case .vo2max:
             return vo2maxToday.map { "\(Int($0.rounded()))" } ?? "—"
+        case .bodyBattery:
+            return bodyBattery.map { "\(Int($0.level.rounded()))" } ?? "—"
         case .vitality:
             return vitalityToday.map { "\(Int($0.rounded()))" } ?? "—"
         case .hydration:
@@ -2882,7 +2897,7 @@ struct TodayView: View {
 
     @ViewBuilder
     private func pinnedCardRowBody(icon: String, tint: Color, title: String, subtitle: String,
-                                   value: String) -> some View {
+                                   value: String, showsChevron: Bool = true) -> some View {
         HStack(spacing: 12) {
             RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .fill(tint.opacity(0.14))
@@ -2905,8 +2920,10 @@ struct TodayView: View {
             let isPlaceholder = (value == "—" || value == Self.calibratingPlaceholder)
             Text(value).font(StrandFont.rounded(18, weight: .semibold))
                 .foregroundStyle(isPlaceholder ? StrandPalette.textTertiary : StrandPalette.textPrimary)
-            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(StrandPalette.textTertiary)
+            if showsChevron {
+                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(StrandPalette.textTertiary)
+            }
         }
         .padding(.horizontal, 13).padding(.vertical, 11)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -3990,6 +4007,8 @@ struct TodayView: View {
             NavigationLink(value: TabRoute.stress) { tile }.buttonStyle(.plain)
         case .vo2max:
             NavigationLink(value: TabRoute.metric("vo2max_est")) { tile }.buttonStyle(.plain)
+        case .bodyBattery where bodyBattery?.isGarmin != true:
+            NavigationLink(value: TabRoute.metric(BodyBatteryLoader.endKey)) { tile }.buttonStyle(.plain)
         case .weight:
             Button { showWeightLog = true } label: { tile.contentShape(Rectangle()) }
                 .buttonStyle(.plain)
@@ -4003,10 +4022,27 @@ struct TodayView: View {
     /// `StressDayCurve.today` lands on the memo the curve just filled rather than scoring the day twice.
     private func refreshLiveStress() async {
         guard selectedDayOffset == 0 else { return }
+        await loadBodyBattery()
         await loadHostedStress()
         if Set(enabledKeyMetrics).contains(.stress) || enabledDashboardCards.contains(.stress) {
             stressReading = await StressTodayLoader.load(repo: repo)
         }
+    }
+
+    /// Only when the tile or the card is shown.
+    private func loadBodyBattery() async {
+        guard enabledKeyMetrics.contains(.bodyBattery) || enabledDashboardCards.contains(.bodyBattery),
+              let start = WeeklyDigestLoader.dayStart(selectedDayKey, .current)
+        else {
+            bodyBattery = nil
+            return
+        }
+        let requestedDay = selectedDayKey
+        let reading = await BodyBatteryLoader.reading(
+            repo: repo, profile: profile, dayStart: Date(timeIntervalSince1970: TimeInterval(start)))
+        // A slower load for a day since swiped away must not land over the selected one.
+        guard !Task.isCancelled, selectedDayKey == requestedDay else { return }
+        bodyBattery = reading
     }
 
     /// #57: load the Stress reading (today only, and only when the tile or the pinned Stress row is shown)
@@ -4023,6 +4059,7 @@ struct TodayView: View {
             weightHealth = await repo.series(key: "weight", source: "apple-health", fullHistory: true)
                 .map { WeightLog.Entry(day: $0.day, kg: $0.value) }
         }
+        await loadBodyBattery()
     }
 
     /// One Key-Metric tile, keyed so the grid can be filtered + reordered per the saved layout (#251).
@@ -4301,6 +4338,16 @@ struct TodayView: View {
                 accent: level == nil ? StrandPalette.textPrimary : StrandPalette.stressColor,
                 sparkline: reading.map { $0.points.map(\.level) },
                 sparkColor: StrandPalette.stressColor
+            )
+        case .bodyBattery:
+            // The selected day's latest level from `BodyBatteryLoader`, with that day's intraday line.
+            StatTile(
+                label: "Body Battery",
+                value: bodyBattery.map { "\(Int($0.level.rounded()))" } ?? "—",
+                caption: bodyBattery?.isGarmin == true ? "Garmin" : "",
+                accent: bodyBattery == nil ? StrandPalette.textPrimary : StrandPalette.chargeColor,
+                sparkline: bodyBattery?.points.map(\.level),
+                sparkColor: StrandPalette.chargeColor
             )
         case .vo2max:
             // #57: the same latest VO₂max the "Your Cards" VO₂max card shows (`vo2maxToday`).
