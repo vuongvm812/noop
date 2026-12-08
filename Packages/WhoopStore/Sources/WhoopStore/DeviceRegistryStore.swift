@@ -155,6 +155,7 @@ public struct DeviceRegistryStore: Sendable {
         // every stream above, and they are the most personal of them, so "delete all of this device's
         // data" must clear them or a user's ECG readings survive the delete.
         "ecgWaveformSample",
+        "ecgCapture",
         // v49-garmin-metric-samples: the watch-computed series are deviceId-keyed like every stream above.
         // The synced-file ledger goes with them: once a device's samples are deleted, its record of
         // "already ingested" would otherwise stop a later sync from restoring files still on the watch.

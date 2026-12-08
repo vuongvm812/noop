@@ -45,6 +45,7 @@ struct EcgHomeCard: View {
     @State private var lastCapture: EcgCaptureSummary?
     @State private var loaded = false
     @State private var probeDismissals = 0
+    @State private var showCaptures = false
 
     private var consentGiven: Bool {
         RhythmConsent.isGiven(enabled: rhythmEnabled, acceptedVersion: acceptedVersion)
@@ -66,6 +67,12 @@ struct EcgHomeCard: View {
                     Text(lastCaptureText(lastCapture))
                         .font(StrandFont.caption)
                         .foregroundStyle(StrandPalette.textSecondary)
+                    NoopButton("View ECG captures", systemImage: "list.bullet", kind: .secondary) {
+                        showCaptures = true
+                    }
+                    .sheet(isPresented: $showCaptures) {
+                        EcgCapturesView(repo: repo) { showCaptures = false }
+                    }
                 }
             }
             EcgCaptureControl(onProbeDismissed: { probeDismissals += 1 })

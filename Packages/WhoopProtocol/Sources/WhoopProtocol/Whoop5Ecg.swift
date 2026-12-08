@@ -246,8 +246,8 @@ public struct EcgUnreadableMask: Equatable, Sendable {
 /// and the samples start at `inner[26]` — `frame[34]`, which is exactly the waveform offset the
 /// type-43 constants in this file were already observing on hardware.
 ///
-/// `samples` are 100 Hz filtered signed i16 little-endian values as transmitted. No rescaling is applied
-/// and no anatomical lead or polarity is claimed. `variabilityRaw` has no proven unit.
+/// `samples` are filtered signed i16 little-endian values as transmitted. No rescaling is applied
+/// and no sample rate, anatomical lead or polarity is claimed. `variabilityRaw` has no proven unit.
 public struct LabradorR17: Equatable, Sendable {
     /// `inner[0]`: 43 (REALTIME_RAW_DATA, the live path) or 47 (HISTORICAL_DATA, a stored copy).
     public let packetType: UInt8

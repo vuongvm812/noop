@@ -67,6 +67,7 @@ import com.noop.protocol.extractStreams
 import com.noop.protocol.WhoopGattServiceFamily
 import com.noop.protocol.whoopGattScanDecision
 import com.noop.protocol.toHexLower
+import com.noop.analytics.EcgCaptureAnalyzer
 import com.noop.analytics.Baselines
 import com.noop.analytics.BatterySocLine
 import com.noop.analytics.ConnectionReadout
@@ -4856,6 +4857,19 @@ class WhoopBleClient(
                 }
             } catch (t: Throwable) {
                 log("Stress check-in: check failed (${t.message})")
+            }
+        }
+    }
+
+    /** Derive `ecgCapture` rows from the ECG records banked by the offload that just completed. */
+    private fun refreshEcgCaptures() {
+        ioScope.launch {
+            try {
+                EcgCaptureAnalyzer.refresh(repository, deviceId)
+            } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                log("ECG captures: refresh failed (${t.javaClass.simpleName})")
             }
         }
     }
@@ -11462,6 +11476,7 @@ class WhoopBleClient(
             // offloaded daytime window and queue a confident nap for review. Self-gates on NapPrefs (OFF
             // by default); never auto-writes a sleep session.
             maybeDetectNaps()
+            refreshEcgCaptures()
         }
         // Success-side summary (#150 forensics): we logged failures (decoded-to-0) but never successes,
         // so a strap log couldn't tell a banking strap from a broken one. Emit the per-session persistence

@@ -141,6 +141,7 @@ class DeviceRegistry(
         dao.reKeyPpgHr(from, to); dao.deletePpgHrFor(from)
         dao.reKeyPpgWaveform(from, to); dao.deletePpgWaveformFor(from)
         dao.reKeyEcgWaveform(from, to); dao.deleteEcgWaveformFor(from)
+        dao.reKeyEcgCapture(from, to); dao.deleteEcgCaptureFor(from)
         dao.reKeyDeviceMetric(from, to); dao.deleteDeviceMetricFor(from)
         dao.reKeyGarminSyncedFiles(from, to); dao.deleteGarminSyncedFilesFor(from)
         dao.reKeyGarminActivityPeaks(from, to); dao.deleteGarminActivityPeaksFor(from)
@@ -215,7 +216,7 @@ class DeviceRegistry(
      *
      * The table set is EVERY device-keyed table of [WhoopDatabase]: hrSample, rrInterval, spo2Sample,
      * skinTempSample, respSample, gravitySample, stepSample, ppgHrSample, ppgWaveformSample,
-     * ecgWaveformSample, deviceMetricSample, garminSyncedFile, garminActivityPeak, event, battery, dailyMetric,
+     * ecgWaveformSample, ecgCapture, deviceMetricSample, garminSyncedFile, garminActivityPeak, event, battery, dailyMetric,
      * sleepSession, journal, workout, appleDaily, metricSeries, dayOwnership, sleepStateSample, labMarker,
      * liveSession, dismissedWorkout, dismissedSleep. DeviceRegistryTest.deleteDeviceDataCallsEveryDaoDeleteMethod
      * guards completeness (fails if a delete*For DAO method isn't wired in here).
@@ -232,6 +233,7 @@ class DeviceRegistry(
             dao.deletePpgHrFor(id)
             dao.deletePpgWaveformFor(id)
             dao.deleteEcgWaveformFor(id)
+            dao.deleteEcgCaptureFor(id)
             dao.deleteDeviceMetricFor(id)
             // The sync ledger goes with the samples: otherwise a later sync would skip files still on
             // the watch as "already ingested" and never restore the deleted data.

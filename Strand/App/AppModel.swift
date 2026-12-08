@@ -444,6 +444,15 @@ final class AppModel: ObservableObject {
             }
             .store(in: &hrCancellables)
 
+        // ECG records land with the history offload; derive their `ecgCapture` rows once it has completed.
+        live.$lastSyncedAt
+            .dropFirst()
+            .compactMap { $0 }
+            .removeDuplicates()
+            .debounce(for: .seconds(2), scheduler: DispatchQueue.main)
+            .sink { [weak self] _ in self?.refreshEcgCaptures() }
+            .store(in: &hrCancellables)
+
         Task { await loadMarks() }
         // Rehydrate a manual workout that was in flight when iOS killed the app, so it can still be ended
         // + saved on relaunch (#529). Restored here alongside the other UserDefaults-backed state.
@@ -1263,6 +1272,18 @@ final class AppModel: ObservableObject {
     /// the Devices result sheet from another screen.
     func ecgStopCapture(reportsResult: Bool = true) { ble.ecgStopCapture(reportsResult: reportsResult) }
     func clearEcgProbe() { ble.clearEcgProbe() }
+    /// Live quality, beat count and elapsed time of the capture in progress.
+    var ecgLive: EcgLiveMonitor { ble.ecgLive }
+    private func refreshEcgCaptures() {
+        Task(priority: .utility) { [repo, live] in
+            guard let store = await repo.storeHandle() else { return }
+            do {
+                try await EcgCaptureAnalyzer.refresh(store: store, deviceId: repo.deviceId)
+            } catch {
+                live.append(log: AppModel.stamped("ECG: capture refresh failed: \(error.localizedDescription)"))
+            }
+        }
+    }
     /// True once a start has been sent this session and no stop has completed — keeps the Stop control
     /// reachable even after the opt-in has been switched back off.
     var ecgMayBeRunning: Bool { ble.ecgMayBeRunning }

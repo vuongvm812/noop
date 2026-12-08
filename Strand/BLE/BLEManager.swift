@@ -4451,6 +4451,9 @@ public final class BLEManager: NSObject, ObservableObject {
     /// synchronous test and says something untrue about what it needs.
     nonisolated static func ecgRunningKey(_ deviceId: String) -> String { "noopEcgMayBeRunning.\(deviceId)" }
 
+    /// The live R17 buffer for the capture in progress.
+    let ecgLive = EcgLiveMonitor()
+
     /// The conditions an ECG action needs, checked BEFORE a run is opened so a rejected action leaves no
     /// "waiting…" sheet sitting for the length of the listen window. `send()` re-checks independently —
     /// this is the friendly early-out, not the safety gate.
@@ -4525,6 +4528,7 @@ public final class BLEManager: NSObject, ObservableObject {
         guard ecgGatesAllow() else { return }
         ecgMayBeRunning = true      // latched BEFORE the sends, so a mid-sequence drop still leaves Stop offered
         beginEcgProbeRun(clearingSteps: true)
+        ecgLive.start()
         log("ECG probe: starting the ECG turn-on sequence on an MG (experimental, unvalidated instrumentation)")
         sendEcgCommand(.toggleLabradorFiltered, arg: 1)
         sendEcgCommand(.toggleLabradorRawSave, arg: 1)
@@ -4589,6 +4593,7 @@ public final class BLEManager: NSObject, ObservableObject {
         }
         ecgStopOverride = true
         defer { ecgStopOverride = false }
+        ecgLive.stop()
         // Read BEFORE the run is re-armed: an open window means the capture's verdict has not rendered
         // yet, so its evidence has never been reported and must survive into this run. Once the verdict
         // has rendered the lines are already out, and a later stop is a genuinely separate run.
@@ -4650,6 +4655,7 @@ public final class BLEManager: NSObject, ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + window) { [weak self] in
             guard let self, self.ecgProbeRunToken == token else { return }
             self.ecgProbeDeadline = nil
+            self.ecgLive.stop()
             // The time LISTENED, not the window asked for. A terminal frame cuts a run short, and the
             // verdict text quotes this number ("no ECG packet arrived in Ns"), so quoting the request
             // would have the report claim a window it did not run.
@@ -4730,6 +4736,7 @@ public final class BLEManager: NSObject, ObservableObject {
     private func noteEcgProbeCandidate(_ frame: [UInt8]) {
         guard frame.count >= 12, let packet = Whoop5Ecg.r17FromFrame(frame) else { return }
         ecgProbePacketsSeen += 1
+        ecgLive.ingest(packet)
         // A TERMINAL frame is kept even past the cap, and ends the run on a grace period rather than on
         // the frame itself. Both halves come from #891: the result, average HR and reason mask populate
         // only on that frame, so the old flat cap kept seconds 1 to 12 and discarded the one frame that
@@ -6324,6 +6331,7 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
         // half-finished run must not fold its steps into the next one or render a verdict for a link that
         // is already gone.
         ecgProbeDeadline = nil
+        ecgLive.stop()
         ecgProbeRunToken &+= 1
         ecgProbeSteps = []
         ecgProbeCandidates = []

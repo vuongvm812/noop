@@ -686,8 +686,7 @@ interface WhoopDao : DeviceRegistryDao {
      *
      * [limit] is supplied by the caller rather than defaulted, as every read here is, but note the scale:
      * a row is 1,572 bytes, so this is a thousand times heavier per row than [ppgWaveformSamples] above.
-     * INSTRUMENTATION: nothing in production calls it (#752 bounds what may be read off this signal at
-     * all). It exists so the banked bytes are reachable and the write path has a round-trip test.
+     * Read by the capture analysis; #752 bounds what may be read off this signal (no clinical wording).
      */
     @Query(
         "SELECT * FROM ecgWaveformSample WHERE deviceId = :deviceId AND ts >= :from AND ts <= :to " +
@@ -695,6 +694,33 @@ interface WhoopDao : DeviceRegistryDao {
     )
     suspend fun ecgWaveformSamples(deviceId: String, from: Long, to: Long, limit: Int):
         List<EcgWaveformSampleEntity>
+
+    @Query("SELECT ts FROM ecgWaveformSample WHERE deviceId = :deviceId ORDER BY ts")
+    suspend fun ecgRecordTimestamps(deviceId: String): List<Long>
+
+    @Query(
+        "SELECT * FROM ecgWaveformSample WHERE deviceId = :deviceId AND ts >= :from AND ts <= :to " +
+            "ORDER BY ts, sequence"
+    )
+    suspend fun ecgCaptureRecords(deviceId: String, from: Long, to: Long): List<EcgWaveformSampleEntity>
+
+    @Query("SELECT * FROM ecgCapture WHERE deviceId = :deviceId ORDER BY startTs DESC LIMIT :limit")
+    suspend fun ecgCaptures(deviceId: String, limit: Int): List<EcgCaptureEntity>
+
+    @Query("SELECT * FROM ecgCapture WHERE deviceId = :deviceId AND startTs IN (:startTs) ORDER BY startTs DESC")
+    suspend fun ecgCapturesAt(deviceId: String, startTs: List<Long>): List<EcgCaptureEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertEcgCapture(row: EcgCaptureEntity)
+
+    @Query("DELETE FROM ecgCapture WHERE deviceId = :deviceId AND startTs = :startTs")
+    suspend fun deleteEcgCapture(deviceId: String, startTs: Long)
+
+    @Query(
+        "SELECT rrMs FROM rrInterval WHERE deviceId = :deviceId AND ts >= :from AND ts <= :to " +
+            "AND srcChannel = :channel AND (tsSuspect IS NULL OR tsSuspect <> 1) ORDER BY ts"
+    )
+    suspend fun ecgReferenceRr(deviceId: String, from: Long, to: Long, channel: Int): List<Int>
 
     /**
      * The banked 5/MG v18 auxiliary-field rows in [from, to] (ascending). Empty on a WHOOP 4.0 and for

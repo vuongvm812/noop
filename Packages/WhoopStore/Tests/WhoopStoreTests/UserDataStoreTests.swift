@@ -24,7 +24,7 @@ final class UserDataStoreTests: XCTestCase {
     }
 
     func testSchemaVersionMatchesTheNewestMigration() {
-        XCTAssertEqual(WhoopStoreInfo.schemaId, "v51-user-data-tables")
+        XCTAssertEqual(WhoopStoreInfo.schemaId, "v52-ecg-capture")
         XCTAssertTrue(WhoopStoreInfo.schemaId.hasPrefix("v\(WhoopStoreInfo.schemaVersion)-"))
     }
 
@@ -32,7 +32,7 @@ final class UserDataStoreTests: XCTestCase {
         let known = WhoopStore.makeMigrator().migrations
         XCTAssertFalse(WhoopStoreInfo.isNewerSchema(appliedMigrations: known))
         XCTAssertFalse(WhoopStoreInfo.isNewerSchema(appliedMigrations: Array(known.prefix(10))))
-        XCTAssertTrue(WhoopStoreInfo.isNewerSchema(appliedMigrations: known + ["v52-from-the-future"]))
+        XCTAssertTrue(WhoopStoreInfo.isNewerSchema(appliedMigrations: known + ["v53-from-the-future"]))
     }
 
     func testV51KeepsExistingWorkoutsAndAddsEmptyRouteColumns() throws {

@@ -1546,6 +1546,7 @@ struct EcgProbeSheets: ViewModifier {
     /// False for a host that has not started a probe itself, so the shared result is not presented from
     /// two places at once.
     var presentsResult = true
+    @State private var showCaptures = false
 
     func body(content: Content) -> some View {
         content
@@ -1557,6 +1558,7 @@ struct EcgProbeSheets: ViewModifier {
                 Button("Start ECG capture") { model.ecgStartCapture(); target = nil }
                 Button("Stop ECG capture") { model.ecgStopCapture(); target = nil }
                 Button("Set which wrist you wear it on…") { target = nil; wristTarget = device }
+                Button("View ECG captures") { target = nil; showCaptures = true }
                 Button("Cancel", role: .cancel) { target = nil }
             } message: { _ in
                 Text("NOOP is not a medical device and this is not an ECG test. It asks your MG to start its ECG subsystem and logs whatever comes back — unvalidated instrumentation for protocol research, never a measurement or a diagnosis, including any heart-rhythm classification the strap happens to send. Don't use it to make a health decision; see a doctor if you have symptoms.\n\nHold the two indents on the clasp with the fingers of your other hand for the whole capture. The MG measures across your wrist AND that clasp, so until you hold it the circuit is open, the strap has nothing to record, and you would see zero packets whatever the firmware did.\n\nNobody has confirmed a strap honours these commands, so the likely outcome is that nothing happens. Everything here is reversible: “Stop” turns the streams back off. Results land in the strap log.")
@@ -1575,8 +1577,12 @@ struct EcgProbeSheets: ViewModifier {
             .sheet(isPresented: Binding(get: { presentsResult && live.ecgProbe != nil },
                                         set: { if !$0 { model.clearEcgProbe() } })) {
                 EcgProbeResultView(text: live.ecgProbe ?? "",
+                                   monitor: model.ecgLive,
                                    onClose: { model.clearEcgProbe() })
             }
+            .background(Color.clear.sheet(isPresented: $showCaptures) {
+                EcgCapturesView(repo: model.repo) { showCaptures = false }
+            })
     }
 }
 
@@ -1664,6 +1670,7 @@ private struct EcgWristSheet: View {
 /// `BodyLocationProbeResultView`, with the non-medical framing pinned above the text so it is read first.
 private struct EcgProbeResultView: View {
     let text: String
+    let monitor: EcgLiveMonitor
     let onClose: () -> Void
     private var waiting: Bool { text == BLEManager.ecgProbeWaiting }
 
@@ -1680,6 +1687,7 @@ private struct EcgProbeResultView: View {
                 Text("Listening for the strap's reply…")
                     .font(StrandFont.subhead)
                     .foregroundStyle(StrandPalette.textSecondary)
+                EcgLiveQualityView(monitor: monitor)
             } else {
                 ScrollView {
                     Text(text)

@@ -1139,11 +1139,9 @@ extension WhoopStore {
         // Retention: CAPPED at `WhoopStore.ecgWaveformRetentionRows` newest rows per device, swept by the
         // insert path. Not a time window, for the reason spelled out on that constant.
         //
-        // NOTHING READS THESE ROWS YET, and that is not an oversight to be tidied away. #752 bounds what
-        // may be read off this signal at all: no rhythm classification of ours, no alerts, no clinical
-        // wording. The rows are the point, so that a later analysis, or a waveform viewer, can run over
-        // the ORIGINAL samples instead of over whatever summary we would otherwise have had to invent at
-        // ingest time. Do not "clean up" this table or its reader as dead code.
+        // The rows keep the ORIGINAL samples, so the capture analysis and the waveform viewer run over
+        // them rather than over a summary invented at ingest time. #752 bounds what may be read off this
+        // signal: no clinical wording.
         migrator.registerMigration("v48-ecg-waveform") { db in
             try db.create(table: "ecgWaveformSample") { t in
                 t.column("deviceId", .text).notNull()
@@ -1245,6 +1243,48 @@ extension WhoopStore {
             try db.execute(sql: "ALTER TABLE workout ADD COLUMN routePolyline TEXT")
             try db.execute(sql: "ALTER TABLE workout ADD COLUMN routePointsJSON TEXT")
             for sql in Self.userDataTablesSQL { try db.execute(sql: sql) }
+        }
+
+        // v52: one row per ECG reading banked in `ecgWaveformSample`, holding what NOOP derived from it.
+        // Twin of Room MIGRATION_45_46; same column order and primary key.
+        //
+        // The NULLABLE result columns after `meanHr` are reserved for the analyses that build on this table
+        // (HRV, pulse arrival time and beat morphology, rhythm), so they need no further migration. Nothing
+        // here is a diagnosis. `sampleRateHz` is NULL when the rate could not be calibrated, and then so is
+        // everything that needs a time base. See docs/ECG_CAPTURES.md.
+        //
+        // The key is the capture's first record second. Additive: no backfill, nothing existing touched.
+        migrator.registerMigration("v52-ecg-capture") { db in
+            try db.create(table: "ecgCapture") { t in
+                t.column("deviceId", .text).notNull()
+                t.column("startTs", .integer).notNull()
+                t.column("endTs", .integer).notNull()
+                t.column("recordCount", .integer).notNull()
+                t.column("sampleCount", .integer).notNull()
+                t.column("sampleRateHz", .double)
+                t.column("rateConfidence", .double).notNull()
+                t.column("rateStatus", .text).notNull()
+                t.column("quality", .double).notNull()
+                t.column("usableSeconds", .double).notNull()
+                t.column("beatCount", .integer)
+                t.column("meanHr", .double)
+                t.column("hrvRmssd", .double)
+                t.column("hrvSdnn", .double)
+                t.column("hrvBeats", .integer)
+                t.column("pttMeanMs", .double)
+                t.column("pttSdMs", .double)
+                t.column("prMs", .double)
+                t.column("qrsMs", .double)
+                t.column("qtMs", .double)
+                t.column("qtcMs", .double)
+                t.column("pWaveScore", .double)
+                t.column("rhythmClass", .text)
+                t.column("rhythmConfidence", .double)
+                t.column("rhythmAlertedAt", .integer)
+                t.column("rhythmModelVersion", .text)
+                t.column("analysisVersion", .integer).notNull()
+                t.primaryKey(["deviceId", "startTs"])
+            }
         }
         return migrator
     }
