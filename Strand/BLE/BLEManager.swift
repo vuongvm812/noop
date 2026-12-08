@@ -607,6 +607,7 @@ public final class BLEManager: NSObject, ObservableObject {
     private var strapNewestTs: Int?
     /// Fires if the strap goes silent mid-offload; re-armed on every frame during backfill.
     private var backfillTimeout: DispatchWorkItem?
+    private var backfillIdle = BackfillIdleDeadline()
     /// Periodic re-trigger of the type-47 historical offload. This is the PRIMARY continuous metric
     /// source (mirrors how WHOOP syncs): the strap's 14-day biometric store is re-offloaded every
     /// `backfillIntervalSeconds` while connected+bonded, rather than once per connect. Started on
@@ -1516,7 +1517,7 @@ public final class BLEManager: NSObject, ObservableObject {
                                 enableRawCapture: enableRawCapture,
                                 log: { [weak self] s in self?.log(s) },
                                 rejectedSink: { [weak self] frames, trim, family in
-                                    self?.archiveRejectedFrames(frames, trim: trim, family: family) ?? true
+                                    await self?.archiveRejectedFrames(frames, trim: trim, family: family) ?? true
                                 },
                                 onChunk: { [weak self] decoded, console in
                                     if decoded { self?.state.decodedChunksThisSession += 1 }
@@ -2670,14 +2671,27 @@ public final class BLEManager: NSObject, ObservableObject {
     /// — a short watchdog cut sessions short mid-drain. Longer = more records drained per session.
     static let backfillIdleTimeoutSeconds = 60
     private func armBackfillTimeout() {
-        backfillTimeout?.cancel()
+        let now = DispatchTime.now().uptimeNanoseconds
+        backfillIdle.noteProgress(nowNanos: now)
+        guard backfillTimeout == nil else { return }
+        scheduleBackfillTimeout(afterNanos: UInt64(BLEManager.backfillIdleTimeoutSeconds) * 1_000_000_000)
+    }
+
+    private func scheduleBackfillTimeout(afterNanos delay: UInt64) {
         let item = DispatchWorkItem { [weak self] in
             guard let self else { return }
+            self.backfillTimeout = nil
+            let timeout = UInt64(BLEManager.backfillIdleTimeoutSeconds) * 1_000_000_000
+            if let remaining = self.backfillIdle.remainingNanos(nowNanos: DispatchTime.now().uptimeNanoseconds,
+                                                                timeoutNanos: timeout) {
+                self.scheduleBackfillTimeout(afterNanos: remaining)
+                return
+            }
             self.backfiller?.timeoutFired()
             self.exitBackfilling(reason: "timeout")
         }
         backfillTimeout = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(BLEManager.backfillIdleTimeoutSeconds), execute: item)
+        DispatchQueue.main.asyncAfter(deadline: .now() + .nanoseconds(Int(delay)), execute: item)
     }
 
     /// Tear down the backfill session. Does NOT auto-start live HR: the periodic type-47 backfill
@@ -2764,6 +2778,10 @@ public final class BLEManager: NSObject, ObservableObject {
                 log(diag)
             }
         }
+        if let n = backfiller?.sessionDuplicateChunks, n > 0 {
+            log("Backfill: \(n) re-sent chunk(s) acked without storing them again this session")
+        }
+        noteSuppressedStrapConsole()
         // #520: the motion-magnitude diagnostic for this session. Emitted independently of the summary
         // above — a caught-up session banks no rows but can still have decoded records — and silent when
         // nothing carried the field, which a WHOOP 4.0 never does.
@@ -3047,7 +3065,11 @@ public final class BLEManager: NSObject, ObservableObject {
         guard state.connected, state.bonded else { return }
         let newest = strapNewestTs
         let count = consecutiveAutoContinues
+        // Raised synchronously, so the post-offload refresh never sees an idle gap between two sessions
+        // of one burst. Cleared once the decision is made; by then a re-kick has set `backfilling`.
+        state.autoContinuePending = true
         Task { @MainActor in
+            defer { state.autoContinuePending = false }
             let frontier = await collector?.latestHRSampleTs() ?? nil
             let wallNow = Int(Date().timeIntervalSince1970)   // #928: real wall clock, at decision time
             // #1164: publish whether the strap has banked records newer than our local frontier, so the
@@ -3127,8 +3149,19 @@ public final class BLEManager: NSObject, ObservableObject {
         }
     }
 
+    /// The strap's console lines are echoed only with Test Centre → Connection on; this is the always-on
+    /// trace that they existed.
+    private func noteSuppressedStrapConsole() {
+        let n = router.takeSuppressedConsoleLines()
+        if n > 0 { log("strap console: \(n) lines suppressed (turn on Test Centre → Connection to log them)") }
+    }
+
     /// On-device archive for HISTORICAL_DATA record frames that failed decode (#77 / #91).
     private let rejectedHistoryArchive = RawHistoryArchive()
+    /// One writer at a time: a drain left suspended by a disconnect can overlap the next one, and an
+    /// eviction rewrite would drop the other write's lines after both were acked.
+    private let rejectedArchiveQueue = DispatchQueue(label: "com.noopapp.noop.rejected-archive",
+                                                     qos: .userInitiated)
 
     /// Durably archive undecodable record frames (append-only JSONL, fsynced) BEFORE the Backfiller
     /// acks the trim — the user's only remaining copy of an unmapped firmware's records once the
@@ -3136,8 +3169,15 @@ public final class BLEManager: NSObject, ObservableObject {
     /// counters that drive the honest sync status. Returns false ONLY on a genuine write failure,
     /// which makes the Backfiller hold the cursor/ack so the strap re-sends the chunk (no data loss
     /// either way). Frames carry sensor payloads, not identifiers — no serials/MACs are archived.
-    private func archiveRejectedFrames(_ frames: [[UInt8]], trim: UInt32, family: DeviceFamily) -> Bool {
-        switch rejectedHistoryArchive.archive(frames, trim: trim, family: family) {
+    private func archiveRejectedFrames(_ frames: [[UInt8]], trim: UInt32, family: DeviceFamily) async -> Bool {
+        // The write fsyncs, so it runs off the main actor; the Backfiller awaits it before acking.
+        let archive = rejectedHistoryArchive
+        let result = await withCheckedContinuation { (continuation: CheckedContinuation<RawHistoryArchive.Result, Never>) in
+            rejectedArchiveQueue.async {
+                continuation.resume(returning: archive.archive(frames, trim: trim, family: family))
+            }
+        }
+        switch result {
         case .written(let count):
             state.rejectedFramesThisSession += count
             return true
@@ -6384,6 +6424,8 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
         backfillTimeout = nil
         backfillFrameQueue.removeAll()
         backfillDraining = false
+        state.autoContinuePending = false
+        noteSuppressedStrapConsole()
         backfillTimer?.cancel()
         backfillTimer = nil
         keepAliveTimer?.cancel()

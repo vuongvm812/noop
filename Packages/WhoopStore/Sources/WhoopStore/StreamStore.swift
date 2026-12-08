@@ -209,6 +209,19 @@ extension WhoopStore {
                          ppgWaveformPruneEveryRows: WhoopStore.ppgWaveformPruneEveryRows)
     }
 
+    /// `insert(_:deviceId:)` that also writes `cursor` in the SAME transaction, for the history offload:
+    /// the rows and the strap-trim cursor commit together or not at all, so the cursor can never be ahead
+    /// of the rows it stands for, and one store call replaces two.
+    @discardableResult
+    public func insert(_ streams: Streams, deviceId: String, advancingCursor cursor: String, to value: Int)
+        async throws -> (hr: Int, rr: Int, events: Int, battery: Int,
+                         spo2: Int, skinTemp: Int, resp: Int, gravity: Int) {
+        try await insert(streams, deviceId: deviceId,
+                         v18AuxRetentionRows: WhoopStore.v18AuxRetentionRows,
+                         v18AuxPruneEveryRows: WhoopStore.v18AuxPruneEveryRows,
+                         cursor: (cursor, value))
+    }
+
     /// `insert(_:deviceId:)` with the v31 aux-table cap made explicit. Internal and a SEPARATE overload
     /// rather than a defaulted parameter on the public entry point: `StoreWriting` / `BackfillStoreWriting`
     /// require `insert(_:deviceId:)` exactly, and a Swift witness must match the requirement's parameter
@@ -225,7 +238,8 @@ extension WhoopStore {
                 ppgWaveformRetentionRows: Int = WhoopStore.ppgWaveformRetentionRows,
                 ppgWaveformPruneEveryRows: Int = WhoopStore.ppgWaveformPruneEveryRows,
                 ecgWaveformRetentionRows: Int = WhoopStore.ecgWaveformRetentionRows,
-                ecgWaveformPruneEveryRows: Int = WhoopStore.ecgWaveformPruneEveryRows) async throws
+                ecgWaveformPruneEveryRows: Int = WhoopStore.ecgWaveformPruneEveryRows,
+                cursor: (name: String, value: Int)? = nil) async throws
         -> (hr: Int, rr: Int, events: Int, battery: Int,
             spo2: Int, skinTemp: Int, resp: Int, gravity: Int) {
         // Banked rows, accumulated across batches so the sweep does not run on every one.
@@ -518,6 +532,7 @@ extension WhoopStore {
                     v18Written += 1
                 }
             }
+            if let cursor { try Self.writeCursor(db, cursor.name, cursor.value) }
             return (hr, rr, ev, bat, spo2, skin, resp, grav)
         }
 

@@ -823,11 +823,28 @@ public final class FrameRouter {
     }
 
     /// The one place the strap's own narration reaches the log, so the live and offload paths cannot
-    /// drift in what they emit. Capped at 300 characters to match the Kotlin twin exactly.
+    /// drift in what they emit. Capped at 300 characters to match the Kotlin twin exactly. The Test Centre
+    /// gate on the echo is Apple-only: Android still echoes every line.
     private func appendStrapConsole(_ parsed: ParsedFrame) {
         guard parsed.typeName == "CONSOLE_LOGS",
               let txt = parsed.parsed["log"]?.stringValue, !txt.isEmpty else { return }
+        // About 13 lines a second during an offload, each redacted and written to disk: only with the
+        // Connection test mode on. Otherwise counted, and BLEManager says how many at the session's end.
+        guard echoStrapConsole() else {
+            suppressedConsoleLines += 1
+            return
+        }
         state.append(log: "strap: \(String(txt.prefix(300)))")
+    }
+
+    /// Whether the strap's console narration goes into the log. A closure so tests can drive both sides.
+    var echoStrapConsole: () -> Bool = { TestCentre.active(.connection) }
+    private var suppressedConsoleLines = 0
+
+    /// The console lines not echoed since the last call.
+    func takeSuppressedConsoleLines() -> Int {
+        defer { suppressedConsoleLines = 0 }
+        return suppressedConsoleLines
     }
 
     func dispatchLiveGestureIfFresh(frame: [UInt8], now: Int = Int(Date().timeIntervalSince1970)) {

@@ -17,7 +17,15 @@ protocol BackfillStoreWriting: AnyObject {
     func cursor(_ name: String) async throws -> Int?
 }
 
-extension WhoopStore: BackfillStoreWriting {}
+/// A store that can commit a chunk's rows and the trim cursor in one transaction.
+protocol BackfillAtomicStoreWriting: BackfillStoreWriting {
+    @discardableResult
+    func insert(_ streams: Streams, deviceId: String, advancingCursor cursor: String, to value: Int)
+        async throws -> (hr: Int, rr: Int, events: Int, battery: Int,
+                         spo2: Int, skinTemp: Int, resp: Int, gravity: Int)
+}
+
+extension WhoopStore: BackfillAtomicStoreWriting {}
 
 // MARK: - Backfiller
 
@@ -28,6 +36,11 @@ extension WhoopStore: BackfillStoreWriting {}
 ///   await enqueueRawBatch (raw durable) →
 ///   await setCursor(strap_trim) →
 ///   ackTrim (link-layer confirmed ack to strap)
+///
+/// When nothing has to land between the rows and the cursor (no reject archive, no raw capture) and the
+/// store supports it, the first and third steps are ONE transaction. That only removes a state a crash
+/// could leave behind (rows durable, cursor stale); the cursor still never leads the rows, and the ack
+/// is still sent only after both have committed.
 ///
 /// A chunk is forgotten only after decoded AND raw are both locally durable AND the ack
 /// (.withResponse) is link-layer confirmed. Never waits on the server.
@@ -193,6 +206,49 @@ final class Backfiller {
     /// `begin()` (it's a cross-session high-water mark, not a per-session tally).
     private(set) var lastAckedTrim: UInt32?
 
+    /// The last chunk this Backfiller persisted AND acked, kept to recognise the strap re-sending it (seen
+    /// after an aborted sync and a strap reboot: every chunk arrived twice). Survives `begin()` like
+    /// `lastAckedTrim`. Nil after any chunk that is not safe to skip a copy of.
+    private var lastStoredChunk: StoredChunk?
+    private struct StoredChunk {
+        let trim: UInt32
+        let endData: [UInt8]
+        let frames: [[UInt8]]
+        let deviceId: String
+        let family: DeviceFamily
+        let clockOffset: Int
+        let decoded: Bool
+        let console: Bool
+    }
+    /// Re-sent chunks acked without decoding them again this session.
+    private(set) var sessionDuplicateChunks = 0
+
+    /// Do two chunks of one family carry the same data? Compares each frame's type and payload, leaving
+    /// out the CRC trailer and, except on type-47 records, the sequence byte, which may differ on a
+    /// re-send. On type 47 that byte is hist_version and is compared. Console frames are ignored: they
+    /// decode to no rows. Anything else that differs means "not the same", and the chunk is decoded and
+    /// stored as usual.
+    nonisolated static func sameChunkData(_ a: [[UInt8]], _ b: [[UInt8]], family: DeviceFamily) -> Bool {
+        let typeIndex = family == .whoop5 ? 8 : 4
+        func data(_ frames: [[UInt8]]) -> [[UInt8]] {
+            frames.filter { !isConsoleFrame($0, family: family) }
+        }
+        let x = data(a), y = data(b)
+        guard x.count == y.count else { return false }
+        return zip(x, y).allSatisfy { f, g in
+            guard f.count == g.count, f.count >= typeIndex + 6 else { return f == g }
+            let payload = f[typeIndex] == 47 ? typeIndex + 1 : typeIndex + 2
+            return f[typeIndex] == g[typeIndex]
+                && f[payload..<(f.count - 4)] == g[payload..<(g.count - 4)]
+        }
+    }
+
+    /// Strap-side debug text (type 50).
+    nonisolated private static func isConsoleFrame(_ frame: [UInt8], family: DeviceFamily) -> Bool {
+        let typeIndex = family == .whoop5 ? 8 : 4
+        return frame.count > typeIndex && frame[typeIndex] == 50
+    }
+
     /// Reject frames one connection may hex-dump (#1992). Three chunks worth at the per-chunk cap:
     /// enough distinct records to triangulate field offsets (v25 was mapped from 45, spread over many
     /// logs), while leaving room in a 2000-line rolling buffer for the lines that give the dump context.
@@ -260,7 +316,7 @@ final class Backfiller {
     /// the bytes are safe (written OR cap-reached — either way the chunk may be acked) and false on a
     /// genuine write failure, in which case `finishChunk` holds the cursor/ack so the strap re-sends.
     /// nil in non-production inits (tests/preview) → archiving is skipped and acks proceed as before.
-    private let rejectedSink: ((_ frames: [[UInt8]], _ trim: UInt32, _ family: DeviceFamily) -> Bool)?
+    private let rejectedSink: ((_ frames: [[UInt8]], _ trim: UInt32, _ family: DeviceFamily) async -> Bool)?
     /// Per-chunk outcome hook (#77 family): (didDecodeSensorRows, wasConsoleOnly). Lets BLEManager
     /// tally a session so a COMPLETED-but-empty offload (all console, no sensor records) can tell the
     /// user their strap isn't banking, without false-positiving a normal caught-up sync.
@@ -287,7 +343,7 @@ final class Backfiller {
                                                 gravity: Int)) -> Void = { _ in },
          enableRawCapture: Bool = false,
          log: ((String) -> Void)? = nil,
-         rejectedSink: ((_ frames: [[UInt8]], _ trim: UInt32, _ family: DeviceFamily) -> Bool)? = nil,
+         rejectedSink: ((_ frames: [[UInt8]], _ trim: UInt32, _ family: DeviceFamily) async -> Bool)? = nil,
          onChunk: ((_ decoded: Bool, _ console: Bool) -> Void)? = nil,
          connectionActive: @escaping () -> Bool = { false },
          connectionLog: ((String) -> Void)? = nil,
@@ -347,6 +403,7 @@ final class Backfiller {
         sessionClockWall = nil
         sessionUsedIdentityRef = false
         chunkIndex = 0
+        sessionDuplicateChunks = 0
         loggedNoCursor = false
         loggedFutureRtc = false
         sessionDroppedImplausible = 0
@@ -365,7 +422,7 @@ final class Backfiller {
 
     /// Feed one raw BLE frame into the state machine. May trigger async store operations.
     func ingest(_ frame: [UInt8]) async {
-        switch classifyHistoricalMeta(parseFrame(frame, family: family)) {
+        switch classifyHistoricalMeta(frame: frame, family: family) {
         case .start:
             isBackfilling = true
             chunk.removeAll(keepingCapacity: true)
@@ -585,6 +642,10 @@ final class Backfiller {
         let parsed: [ParsedFrame]
         let decoded: Streams
         let rejected: [[UInt8]]
+        /// The insert's outcome, made right after the decode; `cursorIncluded` when it wrote the cursor too.
+        let persisted: Result<(hr: Int, rr: Int, events: Int, battery: Int,
+                               spo2: Int, skinTemp: Int, resp: Int, gravity: Int), Error>
+        let cursorIncluded: Bool
     }
 
     private func finishChunk(unix: UInt32, trim: UInt32, endFrame: [UInt8]) async {
@@ -606,6 +667,32 @@ final class Backfiller {
 
         let frames = chunk
         chunk.removeAll(keepingCapacity: true)   // next records accumulate into the next chunk
+        // Read once, so the rows, the raw batch and the duplicate memory all name the same strap.
+        let deviceId = self.deviceId
+        let clockOffset = clockRef.map { $0.wall - $0.device } ?? 0
+
+        // A re-send of the chunk already stored and acked: nothing to decode or write, but it is acked
+        // exactly as before so the strap advances. Never while stalled (#57), and never for the
+        // 0xFFFFFFFF sentinel, which is not a position.
+        if !persistStalled, trim != 0xFFFFFFFF, let last = lastStoredChunk,
+           last.trim == trim, last.endData == endData, last.deviceId == deviceId, last.family == family,
+           last.clockOffset == clockOffset,
+           Backfiller.sameChunkData(last.frames, frames, family: family) {
+            sessionDuplicateChunks += 1
+            if sessionDuplicateChunks == 1 {
+                log?("Backfill: the strap re-sent a chunk already stored and acked (trim=\(trim)) - acking again without storing it twice.")
+            }
+            if !frames.isEmpty { onChunk?(last.decoded, last.console) }
+            ackTrim(trim, endData)
+            lastAckedTrim = trim
+            return
+        }
+        lastStoredChunk = nil
+
+        var cursorWritten = false
+        var chunkDecoded = false
+        var chunkConsole = false
+        var chunkFullyStored = true
 
         if !frames.isEmpty {
             // type-47 HISTORICAL_DATA carries its OWN real-unix timestamp — extractHistoricalStreams
@@ -622,20 +709,38 @@ final class Backfiller {
                 sessionClockWall = ref.wall
                 sessionUsedIdentityRef = (clockRef == nil)
             }
-            // PERF (2026-07-03): the heavy decode — parseFrame ×N, extractHistoricalStreams, and the
-            // reject-classifier's SECOND full parse — runs OFF the main actor so a long history offload no
-            // longer freezes the UI (was ~54K parseFrame calls on main for a 27K-row import). Pure functions
-            // only; every @Published write, the store insert, and the ack/cursor sequence below stay on the
-            // main actor in the SAME order, so the persist→archive→cursor→ack trim-safety is untouched.
+            // The decode (one parse per frame, shared by the extractor and the reject classifier) and the
+            // store insert run OFF the main actor in one task, so the chunk's ack waits on a single hop back
+            // to main rather than one per step. Every @Published write and the ack stay on the main actor,
+            // and the persist→archive→cursor→ack order is unchanged: the cursor joins the insert's
+            // transaction only when no reject archive or raw capture has to be durable before it.
             let fam = family
             let dev = ref.device, wall = ref.wall
             let oldest = sessionOldestUnix, newest = sessionNewestUnix
             let extractFn = extract   // keep the injected Extractor seam (tests override it); prod == extractHistoricalStreams
-            let d = await Task.detached(priority: .utility) { () -> DecodedChunk in
+            let store = self.store
+            let mayWriteCursor = !persistStalled && !enableRawCapture
+            let archives = rejectedSink != nil
+            let d = await Task.detached(priority: .userInitiated) { () -> DecodedChunk in
                 let parsed = frames.map { parseFrame($0, family: fam) }
                 let decoded = extractFn(parsed, dev, wall, fam, oldest, newest)
-                let rejected = rejectedHistoricalRecords(frames, family: fam)
-                return DecodedChunk(parsed: parsed, decoded: decoded, rejected: rejected)
+                let rejected = rejectedHistoricalRecords(frames, family: fam, parsed: parsed)
+                let atomic = mayWriteCursor && (rejected.isEmpty || !archives)
+                    ? store as? BackfillAtomicStoreWriting : nil
+                let persisted: Result<(hr: Int, rr: Int, events: Int, battery: Int,
+                                       spo2: Int, skinTemp: Int, resp: Int, gravity: Int), Error>
+                do {
+                    if let atomic {
+                        persisted = .success(try await atomic.insert(decoded, deviceId: deviceId,
+                                                                     advancingCursor: "strap_trim", to: Int(trim)))
+                    } else {
+                        persisted = .success(try await store.insert(decoded, deviceId: deviceId))
+                    }
+                } catch {
+                    persisted = .failure(error)
+                }
+                return DecodedChunk(parsed: parsed, decoded: decoded, rejected: rejected,
+                                    persisted: persisted, cursorIncluded: atomic != nil)
             }.value
             let parsed = d.parsed
             // #1008: per-chunk clock basis + R-R packing. The session summary logs only the FIRST chunk's
@@ -823,6 +928,13 @@ final class Backfiller {
             // (the "rejected frames" red herring users kept reporting — #77/#120). Drives both the
             // log wording below and the archive guard further down.
             let rejected = d.rejected
+            chunkDecoded = !decoded.isEmpty
+            chunkConsole = decoded.isEmpty && rejected.isEmpty
+            // False when any record was rejected, failed integrity or was dropped for its timestamp.
+            chunkFullyStored = rejected.isEmpty && decoded.droppedImplausible == 0
+                && zip(frames, parsed).allSatisfy { frame, p in
+                    Backfiller.isConsoleFrame(frame, family: fam) || (p.ok && p.crcOK != false)
+                }
             // Tally this chunk's outcome so a completed-but-empty session is distinguishable from a
             // caught-up one (#77 family): did it decode sensor rows, and was it console-only?
             onChunk?(!decoded.isEmpty, decoded.isEmpty && rejected.isEmpty)
@@ -865,7 +977,7 @@ final class Backfiller {
                          + "reject archive. Sample is enough to map a layout (#1992)")
                 }
             }
-            // Commit the decoded rows FIRST (durable). Doing this before the reject archive means a
+            // The decoded rows were committed FIRST (durable). Doing that before the reject archive means a
             // rare insert failure — which returns and re-sends the whole chunk next session — can't
             // leave duplicate lines in the append-only reject archive.
             let counts: (hr: Int, rr: Int, events: Int, battery: Int, spo2: Int, skinTemp: Int, resp: Int, gravity: Int)
@@ -874,7 +986,8 @@ final class Backfiller {
             // has already absorbed part of it.
             let rrCensus = RrEmissionStats.compute(decoded.rr.map { (ts: $0.ts, rrMs: $0.rrMs) })
             do {
-                counts = try await store.insert(decoded, deviceId: deviceId)
+                counts = try d.persisted.get()
+                cursorWritten = d.cursorIncluded
                 onBankedOffload(counts)
             } catch {
                 // Diag (#601): the decoded rows couldn't be written — this is the "history stalls but live HR
@@ -916,7 +1029,7 @@ final class Backfiller {
             // chunk (no setCursor, no ack) so the strap re-sends it next session — no data loss
             // either way. (A full archive is reported as success by the sink; we still ack.)
             if !rejected.isEmpty, let rejectedSink {
-                guard rejectedSink(rejected, trim, family) else {
+                guard await rejectedSink(rejected, trim, family) else {
                     log?("Backfill: rejected-frame archive failed (trim=\(trim)) — holding ack so the strap re-sends.")
                     persistStalled = true   // #57
                     return
@@ -975,7 +1088,9 @@ final class Backfiller {
             return
         }
 
-        do { try await store.setCursor("strap_trim", Int(trim)) } catch {
+        do {
+            if !cursorWritten { try await store.setCursor("strap_trim", Int(trim)) }
+        } catch {
             // Diag (#601): decoded (and raw, if on) are durable but the strap_trim cursor write failed. We
             // return WITHOUT acking — acking now would let the strap trim past records the cursor hasn't
             // recorded, so on reconnect the offload could replay or skip. Holding the ack keeps it safe; the
@@ -988,6 +1103,12 @@ final class Backfiller {
 
         ackTrim(trim, endData)
         lastAckedTrim = trim   // #364: record the advanced cursor for the auto-continue spin-detector
+        // A partly stored chunk is not remembered: its re-send is processed again.
+        if trim != 0xFFFFFFFF, chunkFullyStored {
+            lastStoredChunk = StoredChunk(trim: trim, endData: endData, frames: frames, deviceId: deviceId,
+                                          family: family, clockOffset: clockOffset,
+                                          decoded: chunkDecoded, console: chunkConsole)
+        }
     }
 
     /// Called when a backfill watchdog timer fires (strap went silent mid-offload).

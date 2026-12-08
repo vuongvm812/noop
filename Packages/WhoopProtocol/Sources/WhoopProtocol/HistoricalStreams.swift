@@ -105,14 +105,23 @@ public func isPlausibleHistoricalUnix(_ ts: Int, wallNow: Int,
 /// below the family minimum, so it never reaches any parser. That drop is counted
 /// (`Reassembler.belowMinimumLengthDrops`, folded into `FrameRejectTally`) precisely so it stays visible.
 ///
+/// `parsed`, when the caller has already parsed the chunk, must be `parseFrame` of each frame in order;
+/// it is reused so each frame is decoded once.
+///
 /// Accepted side effect: on a noisy link the raw archives grow. The existing eviction rule bounds that.
-public func rejectedHistoricalRecords(_ rawFrames: [[UInt8]], family: DeviceFamily) -> [[UInt8]] {
+public func rejectedHistoricalRecords(_ rawFrames: [[UInt8]], family: DeviceFamily,
+                                      parsed: [ParsedFrame]? = nil) -> [[UInt8]] {
     // The type byte sits at the inner-record start: frame[4] on WHOOP 4.0, frame[8] on WHOOP 5/MG
     // (the puffin envelope is 4 bytes longer). hist_version sits one byte past the type+seq+cmd
     // header — frame[5] (4.0) / frame[9] (5/MG) — same shift.
     let typeIndex = family == .whoop5 ? 8 : 4
     let versionIndex = family == .whoop5 ? 9 : 5
-    return rawFrames.filter { f in
+    precondition(parsed == nil || parsed?.count == rawFrames.count)
+    return rawFrames.indices.filter { i in
+        let f = rawFrames[i]
+        // The type byte sits at the inner-record start: frame[4] on WHOOP 4.0, frame[8] on WHOOP 5/MG
+        // (the puffin envelope is 4 bytes longer). hist_version sits one byte past the type+seq+cmd
+        // header — frame[5] (4.0) / frame[9] (5/MG) — same shift.
         // Only genuine HISTORICAL_DATA records (47). Console (50) and METADATA frames have a
         // different type byte, so they never pass this gate — they are excluded by construction.
         guard f.count > typeIndex, Int(f[typeIndex]) == 47 else { return false }
@@ -121,7 +130,7 @@ public func rejectedHistoricalRecords(_ rawFrames: [[UInt8]], family: DeviceFami
         // is dropped by the extraction like any other, which leaves it stored nowhere while the section
         // is acked anyway. Bind the skip to the verdict, not to the version byte alone.
         if family == .whoop5, f.count > versionIndex, Int(f[versionIndex]) == 26 {
-            let p = parseFrame(f, family: family)
+            let p = parsed?[i] ?? parseFrame(f, family: family)
             return !(p.ok && p.crcOK != false)
         }
         // v16 ECG (#2847): the same clause for the same reason. An intact R16 record's 500 three-byte
@@ -144,7 +153,7 @@ public func rejectedHistoricalRecords(_ rawFrames: [[UInt8]], family: DeviceFami
             // skip on the verdict alone sent such a frame nowhere at all: a 1,484-byte one with both CRCs
             // valid was skipped here and dropped by the extraction. The archive is its only copy.
             guard Whoop5Ecg.isR16Record(f) else { return true }
-            let p = parseFrame(f, family: family)
+            let p = parsed?[i] ?? parseFrame(f, family: family)
             return !(p.ok && p.crcOK != false)
         }
         // UNMAPPED LAYOUT (5/MG) — archive UNCONDITIONALLY, whatever it decoded.
@@ -161,7 +170,7 @@ public func rejectedHistoricalRecords(_ rawFrames: [[UInt8]], family: DeviceFami
         // (`RawHistoryArchive.evictLines`) evicts entirely-zero-payload frames first, so a firmware that
         // banks empty placeholder records at 1 Hz cannot push out the one informative frame either.
         if family == .whoop5, isUnmappedWhoop5HistoricalRecord(f) { return true }
-        let p = parseFrame(f, family: family)
+        let p = parsed?[i] ?? parseFrame(f, family: family)
         // NOT INTACT → ARCHIVE. Reading the verdict this way round is the whole point of this reader
         // (D8): the frame cannot be turned into rows, so its bytes are the only thing left to keep.
         // With the verdict widened to cover the header checksum and the structural length, this branch
@@ -174,7 +183,7 @@ public func rejectedHistoricalRecords(_ rawFrames: [[UInt8]], family: DeviceFami
         // the sleep stager uses — keep it. Only HR-less AND gravity-less type-47 records are rejected.
         return p.parsed["unix"]?.intValue == nil
             || (p.parsed["heart_rate"]?.intValue == nil && p.parsed["gravity_x"]?.doubleValue == nil)
-    }
+    }.map { rawFrames[$0] }
 }
 
 /// A rejected history frame whose entire record PAYLOAD is zero — a valid header + trailing CRC wrapping

@@ -47,6 +47,8 @@ final class StrapLogArchive: @unchecked Sendable {
     private let segmentLimit: Int
 
     private let lock = NSLock()
+    /// Serial, so queued lines reach disk in the order they were logged.
+    private let writer = DispatchQueue(label: "noop.strap-log.writer", qos: .utility)
     private var handle: FileHandle?
     private var segment = 0
     /// Bytes written to the open segment.
@@ -70,6 +72,17 @@ final class StrapLogArchive: @unchecked Sendable {
         self.budget = budgetBytes
         self.segmentLimit = segmentBytes
         self.runStart = Int64((now.timeIntervalSince1970 * 1000).rounded())
+    }
+
+    /// `append` off the caller's thread, for the log sink on the main actor. A process killed within the
+    /// moment before the queue runs loses the line; a normal exit flushes.
+    func enqueue(_ line: String) {
+        writer.async { self.append(line) }
+    }
+
+    /// Wait until every enqueued line has been appended.
+    func flush() {
+        writer.sync {}
     }
 
     /// Log one line: onto disk now, or — if storage cannot be written — into memory until it can, the newest lines
@@ -121,6 +134,7 @@ final class StrapLogArchive: @unchecked Sendable {
 
     /// The whole log as an export shows it: earlier runs, the marker, then this run.
     func exportText() -> String {
+        flush()
         lock.lock(); defer { lock.unlock() }
         let earlier = renderedEarlier()
         let open = (openLines + unwritten).joined(separator: "\n")

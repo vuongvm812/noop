@@ -45,3 +45,13 @@ public func classifyHistoricalMeta(_ p: ParsedFrame) -> HistoricalMeta {
         return .other
     }
 }
+
+/// `classifyHistoricalMeta` for a raw frame, paying for a full parse only when the type byte says the
+/// frame can be METADATA. Same result as `classifyHistoricalMeta(parseFrame(frame, family: family))`:
+/// the classifier returns `.other` for every other type, and `frameTypeName` reads the type byte with
+/// the parser's own lookup and minimum length. A METADATA frame still gets the full parse and with it
+/// the integrity gate. Swift-only: a cost saving on the offload hot path, not a behaviour change.
+public func classifyHistoricalMeta(frame: [UInt8], family: DeviceFamily) -> HistoricalMeta {
+    guard frameTypeName(frame, family: family) == "METADATA" else { return .other }
+    return classifyHistoricalMeta(parseFrame(frame, family: family))
+}
