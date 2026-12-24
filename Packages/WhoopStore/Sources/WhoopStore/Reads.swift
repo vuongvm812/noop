@@ -122,19 +122,40 @@ extension WhoopStore {
     /// "nothing was inserted since last time, skip the expensive re-read" for pennies, `COUNT(*)` moves on
     /// any insert (including a backfilled OLD night whose `maxTs` wouldn't change), and `maxTs` distinguishes
     /// fresh appends. COALESCE so an empty window is `(0, 0)`, never nil.
+    /// Answered from `StreamFingerprintMemo` while no row has landed in the window.
     public func hrFingerprint(deviceId: String, from: Int, to: Int) async throws -> (count: Int, maxTs: Int) {
-        try syncRead { db in
-            // COUNT(*) and COALESCE(MAX(ts),0) are both NON-NULL, and the aggregate query always returns
-            // exactly one row, so fetchOne is non-nil and the columns read straight into Int. The guard is
-            // belt-and-suspenders.
-            guard let row = try Row.fetchOne(db, sql: """
-                SELECT COUNT(*) AS c, COALESCE(MAX(ts), 0) AS m FROM hrSample
-                WHERE deviceId = ? AND ts >= ? AND ts <= ?
-                """, arguments: [deviceId, from, to]) else { return (0, 0) }
-            let c: Int = row["c"]
-            let m: Int = row["m"]
-            return (c, m)
+        let key = StreamFingerprintMemo.Key(kind: .heartRate, deviceId: deviceId, from: from, to: to)
+        let answer = try memoized(key) { db in
+            let fp = try Self.readHrFingerprint(db, deviceId: deviceId, from: from, to: to)
+            return "\(fp.count):\(fp.maxTs)"
         }
+        let parts = answer.split(separator: ":").compactMap { Int($0) }
+        return (parts[0], parts[1])
+    }
+
+    private func memoized(_ key: StreamFingerprintMemo.Key, _ read: (Database) throws -> String) throws -> String {
+        switch try streamFingerprints.lookup(key, in: dbWriter) {
+        case .hit(let value):
+            return value
+        case .miss(let epoch):
+            let value = try syncRead(read)
+            streamFingerprints.store(value, for: key, epoch: epoch)
+            return value
+        }
+    }
+
+    private static func readHrFingerprint(_ db: Database, deviceId: String,
+                                          from: Int, to: Int) throws -> (count: Int, maxTs: Int) {
+        // COUNT(*) and COALESCE(MAX(ts),0) are both NON-NULL, and the aggregate query always returns
+        // exactly one row, so fetchOne is non-nil and the columns read straight into Int. The guard is
+        // belt-and-suspenders.
+        guard let row = try Row.fetchOne(db, sql: """
+            SELECT COUNT(*) AS c, COALESCE(MAX(ts), 0) AS m FROM hrSample
+            WHERE deviceId = ? AND ts >= ? AND ts <= ?
+            """, arguments: [deviceId, from, to]) else { return (0, 0) }
+        let c: Int = row["c"]
+        let m: Int = row["m"]
+        return (c, m)
     }
 
     /// Whether `deviceId` has ANY heart rate in the window, as a scalar EXISTS rather than a row.
@@ -289,8 +310,11 @@ extension WhoopStore {
     ///
     /// Returned as an opaque string: it is only ever compared to itself in memory, so no cross-platform or
     /// cross-launch byte identity is required. The Kotlin twin is `WhoopDao.dayStreamFingerprint`.
+    ///
+    /// Answered from `StreamFingerprintMemo` while no row has landed in the window. A table added to the query
+    /// has to be added to `StreamFingerprintMemo.dayStreamTables` too.
     public func dayStreamFingerprint(deviceId: String, from: Int, to: Int) async throws -> String {
-        try syncRead { db in
+        try memoized(.init(kind: .dayStreams, deviceId: deviceId, from: from, to: to)) { db in
             // Every sub-select is COUNT/COALESCE(MAX(...), 0), so each column is non-null and the aggregate
             // query always returns exactly one row — same idiom as `analysisFingerprint` above.
             guard let row = try Row.fetchOne(db, sql: """
