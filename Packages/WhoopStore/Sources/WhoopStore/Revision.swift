@@ -64,20 +64,37 @@ extension WhoopStore {
                     hasher.combine(try Int.fetchOne(db, sql: "SELECT MAX(rowid) FROM \(table)"))
                     continue
                 }
-                // Order-independent over rows (a sum of per-row hashes), so a delete-and-reinsert of the
-                // same rows does not read as a change.
-                var sum = 0, count = 0
-                let rows = try Row.fetchCursor(db, sql: "SELECT * FROM \(table)")
-                while let row = try rows.next() {
-                    var rowHasher = Hasher()
-                    for (_, value) in row { rowHasher.combine(value) }
-                    sum &+= rowHasher.finalize()
-                    count += 1
-                }
-                hasher.combine(count)
-                hasher.combine(sum)
+                try Self.combineRows(of: table, into: &hasher, db)
             }
             return hasher.finalize()
         }
+    }
+
+    /// The `workout` table's share of `viewDataFingerprint`, cheap enough to ask on every refresh.
+    /// The GPS points are left out: they are most of the table's bytes, and `routePolyline` is written with
+    /// them. `nonisolated` for the same reason.
+    public nonisolated func workoutFingerprint() async throws -> Int {
+        try await registryWriter.read { db in
+            var hasher = Hasher()
+            let columns = try db.columns(in: "workout").map(\.name).filter { $0 != "routePointsJSON" }
+            try Self.combineRows(of: "workout", columns: columns.joined(separator: ", "), into: &hasher, db)
+            return hasher.finalize()
+        }
+    }
+
+    /// Order-independent over rows (a sum of per-row hashes), so a delete-and-reinsert of the same rows does
+    /// not read as a change.
+    private static func combineRows(of table: String, columns: String = "*", into hasher: inout Hasher,
+                                    _ db: Database) throws {
+        var sum = 0, count = 0
+        let rows = try Row.fetchCursor(db, sql: "SELECT \(columns) FROM \(table)")
+        while let row = try rows.next() {
+            var rowHasher = Hasher()
+            for (_, value) in row { rowHasher.combine(value) }
+            sum &+= rowHasher.finalize()
+            count += 1
+        }
+        hasher.combine(count)
+        hasher.combine(sum)
     }
 }

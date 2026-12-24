@@ -556,8 +556,10 @@ schemes:
     build:
       targets:
         NOOPiOS: all
+    # Optimised, because Run is how the app gets onto a phone that is then used for real: a Debug build
+    # takes about six times as long over a full re-score. Pick Debug in the scheme editor to use the debugger.
     run:
-      config: Debug
+      config: Release
   # `xcodebuild -scheme NOOPWatch …` compile-verifies the watchOS app + its embedded complication
   # extension (M3). Name matches the app-build CI matrix entry the verify script adds.
   NOOPWatch:

@@ -1407,9 +1407,14 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// The reload after an import, left to a manual sync's recompute when one is about to run.
+    /// The reload after an import, left to a manual sync's recompute when one is about to run. An imported
+    /// workout does not wait for that.
     private func refreshAfterImport() async {
-        if !manualRecomputeCoversRefresh { await repo.refresh() }
+        if manualRecomputeCoversRefresh {
+            await repo.publishWorkoutsIfChanged()
+        } else {
+            await repo.refresh()
+        }
     }
     #endif
 

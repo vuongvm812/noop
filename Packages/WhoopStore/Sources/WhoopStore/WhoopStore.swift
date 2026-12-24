@@ -102,6 +102,7 @@ public actor WhoopStore {
     var stepDataRevision = StepDataRevisionIndex()
     let revisionInstanceToken = UUID().uuidString
     nonisolated let dbWriter: any DatabaseWriter
+    let streamFingerprints: StreamFingerprintMemo
     /// The read-only connection `changeToken()` asks, opened on first use.
     var versionProbe: DatabaseQueue?
 
@@ -114,14 +115,16 @@ public actor WhoopStore {
     private init(dbWriter: any DatabaseWriter) throws {
         self.dbWriter = dbWriter
         try WhoopStore.makeMigrator().migrate(dbWriter)
+        streamFingerprints = .watching(dbWriter)
     }
 
     /// Store an already-open, already-migrated writer WITHOUT re-running the migrator: the
     /// `StoreOpenGate` (below) opened the pool and migrated it under the process-wide open lock, so
     /// re-migrating here would be a redundant (and, if it raced a sibling opener, failing) second run.
     /// (#261)
-    private init(preMigrated dbWriter: any DatabaseWriter) {
+    init(preMigrated dbWriter: any DatabaseWriter) {
         self.dbWriter = dbWriter
+        streamFingerprints = .watching(dbWriter)
     }
 
     /// Open (creating if needed) a database at `path` and run migrations.

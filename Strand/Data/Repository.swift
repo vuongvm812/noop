@@ -260,6 +260,23 @@ final class Repository: ObservableObject {
     /// The revision the screens were last told about, taken before the `refreshSeq` bump that told them.
     private var publishedViewRevision: ViewRevision?
 
+    /// The `workout` table as the screens were last told about it, read before the bump that told them.
+    private var publishedWorkouts: Int?
+    /// Moves with each `publishWorkoutsIfChanged` bump, so a refresh that began earlier drops its older reading.
+    private var workoutPublishes = 0
+
+    /// Reload the screens now if a stored workout was added, changed or removed since they last did. For an
+    /// import whose full reload is left to a recompute that can take minutes, or never finish when the app
+    /// leaves the foreground first.
+    func publishWorkoutsIfChanged() async {
+        // Before the first load there is nothing on screen; that refresh publishes the workouts itself.
+        guard loaded, let store = await ensureStore(),
+              let workouts = try? await store.workoutFingerprint(), workouts != publishedWorkouts else { return }
+        publishedWorkouts = workouts
+        workoutPublishes += 1
+        refreshSeq += 1
+    }
+
     /// nil when the store cannot be read. Runs on a reader of the pool, not on the main actor.
     private func viewRevision(store: WhoopStore, deviceId: String, at date: Date) async -> ViewRevision? {
         guard let data = try? await store.viewDataFingerprint() else { return nil }
@@ -1188,6 +1205,9 @@ final class Repository: ObservableObject {
         let toDay = Self.dayString(now.addingTimeInterval(86_400))
         let nowTs = Int(now.timeIntervalSince1970)
         let lo = nowTs - nDays * 86_400, hi = nowTs + 86_400
+        // Screens read workouts at view time, so the merged caches below never show that one arrived.
+        let publishesBefore = workoutPublishes
+        let workoutsRead = try? await store.workoutFingerprint()
 
         // UNION the active strap (live raw, #814) with the canonical "my-whoop" import so a re-added strap's
         // live data AND the canonical history both surface, deduped per day (active strap wins). Collapses to
@@ -1308,7 +1328,10 @@ final class Repository: ObservableObject {
         // loaded once, skip the re-publish and the `refreshSeq` bump entirely , assigning an equal value to
         // an @Published prop still fires objectWillChange, so the skip must cover the assignments too. This
         // is what stops the analyze-tail's burst of refresh() calls each re-firing TodayView.loadAll().
-        guard !unchanged else { return }
+        // A workout stored since the last bump is a change too, though none of these caches holds it.
+        let workouts = workoutPublishes == publishesBefore ? workoutsRead : nil
+        let workoutsMoved = workouts != nil && workouts != publishedWorkouts
+        guard !unchanged || workoutsMoved else { return }
 
         // Taken before the bump, so a write the screens may miss still differs from it later.
         let revision = await viewRevision(store: store, deviceId: readDeviceId, at: now)
@@ -1337,6 +1360,7 @@ final class Repository: ObservableObject {
         // and an appended line after the bump is how that invariant quietly stops being true.
         self.exploreAllCache = nil
         self.publishedViewRevision = revision
+        if workoutPublishes == publishesBefore { self.publishedWorkouts = workouts ?? publishedWorkouts }
         self.refreshSeq += 1
     }
 

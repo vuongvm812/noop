@@ -100,6 +100,49 @@ final class ManualRecomputeTests: XCTestCase {
         XCTAssertEqual(repo.refreshSeq, seq + 1)
     }
 
+    private func importedRun(avgHr: Int? = nil) -> WorkoutRow {
+        let start = midnight(daysAgo: 1) + 3_600
+        return WorkoutRow(startTs: start, endTs: start + 1_800, sport: "Running", source: "apple-health",
+                          durationS: 1_800, energyKcal: nil, avgHr: avgHr, maxHr: nil, strain: nil,
+                          distanceM: 5_000, zonesJSON: nil, notes: nil, steps: nil)
+    }
+
+    func testARefreshReloadsTheScreensForAWorkoutAlone() async throws {
+        let (store, repo) = try await makeStore()
+        await repo.refresh()
+        let seq = repo.refreshSeq
+
+        try await store.upsertWorkouts([importedRun()], deviceId: "apple-health")
+        await repo.refresh()
+        XCTAssertEqual(repo.refreshSeq, seq + 1)
+        let shown = await repo.workoutRows()
+        XCTAssertEqual(shown.map(\.source), ["apple-health"])
+
+        // The next import rewrites the same row.
+        try await store.upsertWorkouts([importedRun()], deviceId: "apple-health")
+        await repo.refresh()
+        await repo.publishManualRecompute()
+        XCTAssertEqual(repo.refreshSeq, seq + 1, "an unchanged workout reloads nothing")
+    }
+
+    func testAnImportedWorkoutIsPublishedWithoutTheRecompute() async throws {
+        let (store, repo) = try await makeStore()
+        try await store.upsertWorkouts([importedRun()], deviceId: "apple-health")
+        await repo.publishWorkoutsIfChanged()
+        XCTAssertEqual(repo.refreshSeq, 0, "nothing is on screen before the first load")
+        await repo.refresh()
+        let seq = repo.refreshSeq
+
+        await repo.publishWorkoutsIfChanged()
+        XCTAssertEqual(repo.refreshSeq, seq, "the refresh already showed it")
+
+        try await store.upsertWorkouts([importedRun(avgHr: 150)], deviceId: "apple-health")
+        await repo.publishWorkoutsIfChanged()
+        XCTAssertEqual(repo.refreshSeq, seq + 1)
+        await repo.refresh()
+        XCTAssertEqual(repo.refreshSeq, seq + 1, "told once")
+    }
+
     func testAnUnchangedEditedNightIsNotRestagedAgain() async throws {
         let (store, repo) = try await makeStore()
         let start = midnight(daysAgo: 2) + 3_600, end = start + 6 * 3_600

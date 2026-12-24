@@ -3248,6 +3248,294 @@
       "platform": "kotlin",
       "rationale": "The rhythm consent's Kotlin twin. Swift's EcgRhythmConsent lives beside its screens in the app target, which the inventory does not scan.",
       "twin_path": "Strand/Screens/EcgRhythmViews.swift"
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/StreamFingerprintMemo.swift::dayStreamTables",
+      "identity_sha256": "ee005ececcd3ccc5af980a78a1489e17e7c002e205e09c291a0de51e68189e32",
+      "rationale": "Apple-only memo of stream fingerprints, keyed on GRDB transaction observers. It changes how often the query runs and never its answer, so no stored value or score depends on it."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/StreamFingerprintMemo.swift::heartRateTable",
+      "identity_sha256": "3f64d18559e36b1ecfe0ce40f25ffb264c7a38548574c254963f3c7c74bee7a8",
+      "rationale": "Apple-only memo of stream fingerprints, keyed on GRDB transaction observers. It changes how often the query runs and never its answer, so no stored value or score depends on it."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/StreamFingerprintMemo.swift::ignoredRegistryColumns",
+      "identity_sha256": "ad889db23c1e4ba3c57707bf6f94d47ec219a88500c2d5c88a6e7e3431c0661e",
+      "rationale": "Apple-only memo of stream fingerprints, keyed on GRDB transaction observers. It changes how often the query runs and never its answer, so no stored value or score depends on it."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/StreamFingerprintMemo.swift::maxEntries",
+      "identity_sha256": "4cf5af00e75b016715e6abc02ff54b6ff0ceb825514271ca377d39f2bf714480",
+      "rationale": "Apple-only memo of stream fingerprints, keyed on GRDB transaction observers. It changes how often the query runs and never its answer, so no stored value or score depends on it."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/StreamFingerprintMemo.swift::maxLocatedRows",
+      "identity_sha256": "89671008a36d50869c35c6c604916d457712ebad44ce89542410a009f6115718",
+      "rationale": "Apple-only memo of stream fingerprints, keyed on GRDB transaction observers. It changes how often the query runs and never its answer, so no stored value or score depends on it."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/StreamFingerprintMemo.swift::memoLock",
+      "identity_sha256": "aa33155fce25900b3f1c62cdf32d1b4161f37db3b004413cce168a9c1bba675a",
+      "rationale": "Apple-only memo of stream fingerprints, keyed on GRDB transaction observers. It changes how often the query runs and never its answer, so no stored value or score depends on it."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/StreamFingerprintMemo.swift::pendingLock",
+      "identity_sha256": "29d4dd911f62db1668ed018d0f85ccf639950aec9f6a4fca41d89122a9f73979",
+      "rationale": "Apple-only memo of stream fingerprints, keyed on GRDB transaction observers. It changes how often the query runs and never its answer, so no stored value or score depends on it."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/StreamFingerprintMemo.swift::registryLock",
+      "identity_sha256": "63ee5146f24c9ceedb6bb37fa38f8623082aed35db71a4e2cc8b4c2091d164c4",
+      "rationale": "Apple-only memo of stream fingerprints, keyed on GRDB transaction observers. It changes how often the query runs and never its answer, so no stored value or score depends on it."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-constant",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/StreamFingerprintMemo.swift::tables",
+      "identity_sha256": "c261fc5c698f8d8ca3a05a23ff73c39b578d27b049c5b5fc5cfc20e5ffb45972",
+      "rationale": "Apple-only memo of stream fingerprints, keyed on GRDB transaction observers. It changes how often the query runs and never its answer, so no stored value or score depends on it."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-file",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/StreamFingerprintMemo.swift",
+      "identity_sha256": "13b7f0a03862601b320d012a228b451e0f7c4dba98560f9210043c4de4660b33",
+      "rationale": "Apple-only memo of stream fingerprints, keyed on GRDB transaction observers. It changes how often the query runs and never its answer, so no stored value or score depends on it."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/Reads.swift::memoized/2#1",
+      "identity_sha256": "7de2ee00c93109f77f1426162142dd2e2cb464159c0ea371927fbcd322bf6ceb",
+      "rationale": "Splits the fingerprint read so StreamFingerprintMemo, an Apple-only memo, can sit in front of it. The query and its answer are unchanged."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/Reads.swift::readHrFingerprint/4#1",
+      "identity_sha256": "fb5e509bc93a3f05ec1803a20d887c9b92e388b3c082e657ab5e9a803a251dd6",
+      "rationale": "Splits the fingerprint read so StreamFingerprintMemo, an Apple-only memo, can sit in front of it. The query and its answer are unchanged."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/Revision.swift::combineRows/4#1",
+      "identity_sha256": "4a291f9311c4badd55878b4cf3187af1283d981ea221bbe8be1856b30459b841",
+      "rationale": "In-process change detection for the Apple screens. Its values are only compared with each other in one process, never stored or exported, so there is no byte-identity contract with Android."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/Revision.swift::workoutFingerprint/0#1",
+      "identity_sha256": "8b2f1f9c63c1f595a0954266b7635756fd2a2d15418a81531f890b25f6f20455",
+      "rationale": "In-process change detection for the Apple screens. Its values are only compared with each other in one process, never stored or exported, so there is no byte-identity contract with Android."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/StreamFingerprintMemo.swift::applyPending/1#1",
+      "identity_sha256": "b1953ac1ca7ce9415836d047615aa065987b4e324b65edf5ef3a741eca7a40a1",
+      "rationale": "Apple-only memo of stream fingerprints, keyed on GRDB transaction observers. It changes how often the query runs and never its answer, so no stored value or score depends on it."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/StreamFingerprintMemo.swift::commitBegan/0#1",
+      "identity_sha256": "9906e70e77337800f305c2f24ac02ba94228d7096f47fb377a589b69dc029936",
+      "rationale": "Apple-only memo of stream fingerprints, keyed on GRDB transaction observers. It changes how often the query runs and never its answer, so no stored value or score depends on it."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/StreamFingerprintMemo.swift::commitEnded/1#1",
+      "identity_sha256": "30b643dbe68dcc01a2d1174bd4782750282127b761ed0b514bd7e5ddb37b9999",
+      "rationale": "Apple-only memo of stream fingerprints, keyed on GRDB transaction observers. It changes how often the query runs and never its answer, so no stored value or score depends on it."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/StreamFingerprintMemo.swift::databaseDidChange/1#1",
+      "identity_sha256": "38138eb59c2250d27a91ba4fbf8801d371b8d206c720daa03c122f232d00fa9c",
+      "rationale": "Apple-only memo of stream fingerprints, keyed on GRDB transaction observers. It changes how often the query runs and never its answer, so no stored value or score depends on it."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/StreamFingerprintMemo.swift::databaseDidChange/1#2",
+      "identity_sha256": "b0fe22d80e643478f4a606923d0e1d7bdc0504bf17a8e24fe66575556e83cc7d",
+      "rationale": "Apple-only memo of stream fingerprints, keyed on GRDB transaction observers. It changes how often the query runs and never its answer, so no stored value or score depends on it."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/StreamFingerprintMemo.swift::databaseDidCommit/1#1",
+      "identity_sha256": "e0b1e57cebd9359105dbe23bb40491cf3a893cde54dc04bb5a35e6381ce68497",
+      "rationale": "Apple-only memo of stream fingerprints, keyed on GRDB transaction observers. It changes how often the query runs and never its answer, so no stored value or score depends on it."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/StreamFingerprintMemo.swift::databaseDidCommit/1#2",
+      "identity_sha256": "ffd891526cc4e0b8f93fa2c0cab08a9af6e338bd65b13b79121a1920bab7d296",
+      "rationale": "Apple-only memo of stream fingerprints, keyed on GRDB transaction observers. It changes how often the query runs and never its answer, so no stored value or score depends on it."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/StreamFingerprintMemo.swift::databaseDidRollback/1#1",
+      "identity_sha256": "a2043945f27c8b5a61a1e1022fc583880195556ea9785dd36b9a294491c8efa7",
+      "rationale": "Apple-only memo of stream fingerprints, keyed on GRDB transaction observers. It changes how often the query runs and never its answer, so no stored value or score depends on it."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/StreamFingerprintMemo.swift::databaseDidRollback/1#2",
+      "identity_sha256": "e3e437e0440e882d9d4e62d0e402dc1f8840b35e600e86b21669af004d24dda3",
+      "rationale": "Apple-only memo of stream fingerprints, keyed on GRDB transaction observers. It changes how often the query runs and never its answer, so no stored value or score depends on it."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/StreamFingerprintMemo.swift::databaseWillCommit/0#1",
+      "identity_sha256": "85a5b62ab4068adcaa81a5bee4931d4f2b39dcfaa86bc9ffb94fd6c40b980126",
+      "rationale": "Apple-only memo of stream fingerprints, keyed on GRDB transaction observers. It changes how often the query runs and never its answer, so no stored value or score depends on it."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/StreamFingerprintMemo.swift::databaseWillCommit/0#2",
+      "identity_sha256": "733395ff60acaecb15ff770d6aeab0764ff640121586ae870f0dc94a0cd98157",
+      "rationale": "Apple-only memo of stream fingerprints, keyed on GRDB transaction observers. It changes how often the query runs and never its answer, so no stored value or score depends on it."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/StreamFingerprintMemo.swift::evict/3#1",
+      "identity_sha256": "7b3c82c4a1b8c149c45afbf7f06b01f3d54e951b0b4de6af4b78c942b585376d",
+      "rationale": "Apple-only memo of stream fingerprints, keyed on GRDB transaction observers. It changes how often the query runs and never its answer, so no stored value or score depends on it."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/StreamFingerprintMemo.swift::finish/1#1",
+      "identity_sha256": "89492de65a1d90bd32aa17bd2649e7ab93f31c7c4a3eabd9c937807733451f05",
+      "rationale": "Apple-only memo of stream fingerprints, keyed on GRDB transaction observers. It changes how often the query runs and never its answer, so no stored value or score depends on it."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/StreamFingerprintMemo.swift::finish/1#2",
+      "identity_sha256": "3050d3f3db89b17e342acf80e9f900a93dd95c382f98d5344d8f0090c1f2db4d",
+      "rationale": "Apple-only memo of stream fingerprints, keyed on GRDB transaction observers. It changes how often the query runs and never its answer, so no stored value or score depends on it."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/StreamFingerprintMemo.swift::forgetEverything/0#1",
+      "identity_sha256": "5fa21d8cacd2cff2bdb49d92d3e123cdcdd6b4a1aad7c25bc4c303e738664f4e",
+      "rationale": "Apple-only memo of stream fingerprints, keyed on GRDB transaction observers. It changes how often the query runs and never its answer, so no stored value or score depends on it."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/StreamFingerprintMemo.swift::lookup/2#1",
+      "identity_sha256": "ae3f5c72d1b00052d635f0642848b97dbcf0f257bea94fbcd9f8f54a0491c059",
+      "rationale": "Apple-only memo of stream fingerprints, keyed on GRDB transaction observers. It changes how often the query runs and never its answer, so no stored value or score depends on it."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/StreamFingerprintMemo.swift::note/1#1",
+      "identity_sha256": "0c3826c45d959731cfc33322eaa3b4506755401995fd873c46389770b830a1c6",
+      "rationale": "Apple-only memo of stream fingerprints, keyed on GRDB transaction observers. It changes how often the query runs and never its answer, so no stored value or score depends on it."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/StreamFingerprintMemo.swift::observes/1#1",
+      "identity_sha256": "e1ef57dcc9d186a740de645fd3aa4c98922b373f4433952bdb42d138ca10295c",
+      "rationale": "Apple-only memo of stream fingerprints, keyed on GRDB transaction observers. It changes how often the query runs and never its answer, so no stored value or score depends on it."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/StreamFingerprintMemo.swift::observes/1#2",
+      "identity_sha256": "d6843f2bb25155ccdea89b31052b31fca08a2b3294caebb7a913728ef27334ad",
+      "rationale": "Apple-only memo of stream fingerprints, keyed on GRDB transaction observers. It changes how often the query runs and never its answer, so no stored value or score depends on it."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/StreamFingerprintMemo.swift::store/3#1",
+      "identity_sha256": "cd87c74857635d32a8294c2c48e1670d1ad5779a1ae9522c5d0215c0676d7d83",
+      "rationale": "Apple-only memo of stream fingerprints, keyed on GRDB transaction observers. It changes how often the query runs and never its answer, so no stored value or score depends on it."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/StreamFingerprintMemo.swift::watching/1#1",
+      "identity_sha256": "748edf08afdfaa46c59ad190bc317504507317e7bd1fd19f62ad980ea3de862e",
+      "rationale": "Apple-only memo of stream fingerprints, keyed on GRDB transaction observers. It changes how often the query runs and never its answer, so no stored value or score depends on it."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-property",
+      "platform": "swift",
+      "identity": "swift\u0000Packages/WhoopStore/Sources/WhoopStore/StreamFingerprintMemo.swift::isEmpty@property#1",
+      "identity_sha256": "481bb30d4be24e43c06b461399c876d7128ac925c490e2ad96c083b9c1c64f74",
+      "rationale": "Apple-only memo of stream fingerprints, keyed on GRDB transaction observers. It changes how often the query runs and never its answer, so no stored value or score depends on it."
     }
   ]
 }
