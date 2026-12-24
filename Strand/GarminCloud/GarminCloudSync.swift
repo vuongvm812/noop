@@ -179,6 +179,8 @@ final class GarminCloudSync: ObservableObject {
             let dismissed = WorkoutSource.parseDismissedSpans((try? await store.dismissedWorkoutTokens()) ?? [])
             let summary = try await GarminCloudWriter.persist(activities: activities, vo2: vo2, into: store,
                                                               dismissed: dismissed)
+            // The rescore that follows can take minutes; the workouts are ready to show now.
+            await repo.publishWorkoutsIfChanged()
             // Signed out while storing: the rows are in, so still report them, but record nothing.
             guard session == sessionGeneration else { return summary }
             if let vo2Error {
